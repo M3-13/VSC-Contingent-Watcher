@@ -64,7 +64,6 @@ body {
   font-size: var(--vscode-font-size, 13px);
   line-height: 1.45;
   padding: 10px 12px 24px;
-  -webkit-font-smoothing: antialiased;
 }
 
 h2, h3, p { margin: 0; }
@@ -743,8 +742,9 @@ button { font: inherit; color: inherit; }
 }
 .has-accent .daychip[aria-pressed='true'] { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-fg); }
 .daychip[aria-disabled='true'] { cursor: default; }
-.field-hint { opacity: 0.8; }
-.field.dim { opacity: 0.55; }
+.field-hint { color: var(--muted); }
+.field.dim { color: var(--muted); }
+.field.dim .i, .field.dim svg { opacity: 0.55; }
 
 .switch {
   position: relative;
@@ -1054,7 +1054,7 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.act-date { font-size: 11px; opacity: 0.85; }
+.act-date { font-size: 11px; color: var(--muted); }
 .act-nums { display: grid; justify-items: end; align-content: start; gap: 1px; text-align: right; }
 .act-time { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .act-used { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1072,7 +1072,7 @@ code {
 }
 .act-details li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act-details li::before { content: '·'; margin-right: 5px; opacity: 0.7; }
-.act-details li.more { opacity: 0.8; }
+.act-details li.more { color: var(--muted); }
 .act-details li.more::before { content: ''; margin: 0; }
 .act .act-date { margin-left: 18px; }
 .ticket {
@@ -1412,3 +1412,6 @@ body.vscode-high-contrast-light .icon-btn:hover {
 @media (prefers-reduced-motion: reduce) {
   .spinning .i, .icon-btn.spinning svg { animation: pulse 1.2s ease-in-out infinite; }
 }
+
+/* Text stays on the normal (non-composited) layer for crisp subpixel rendering:
+   no opacity/transform/filter on text containers. */

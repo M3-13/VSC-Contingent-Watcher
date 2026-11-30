@@ -1798,6 +1798,10 @@
 
   window.addEventListener('message', (ev) => {
     const msg = ev.data;
+    if (msg && msg.type === 'shown') {
+      forceCrispRepaint();
+      return;
+    }
     if (msg && msg.type === 'model' && msg.model) {
       if (msg.model.state === 'loading' && model && model.state === 'ok') {
         return; // keep showing the last data instead of flashing the skeleton
@@ -1846,5 +1850,30 @@
       app.innerHTML = '';
     }
   }
+  /**
+   * VS Code positions a re-shown webview over its view slot; at fractional
+   * display scaling (125 %, 150 %) the text can stay rasterised blurry until the
+   * next repaint. Force one re-raster right after showing (and again once
+   * layout has settled).
+   */
+  function forceCrispRepaint() {
+    const b = document.body;
+    const once = () => {
+      b.style.transform = 'translateZ(0)';
+      void b.offsetHeight;
+      requestAnimationFrame(() => {
+        b.style.transform = '';
+      });
+    };
+    once();
+    setTimeout(once, 120);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      forceCrispRepaint();
+    }
+  });
+  window.addEventListener('resize', () => forceCrispRepaint());
+
   post({ type: 'ready' });
 })();

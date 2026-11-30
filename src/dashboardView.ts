@@ -95,6 +95,8 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
       // ignores identical models, so this costs no re-render.
       view.onDidChangeVisibility(() => {
         if (view.visible) {
+          // Re-raster text after VS Code re-positions the retained webview (crisp at fractional scaling).
+          void view.webview.postMessage({ type: 'shown' });
           this.update(this.handlers.getModel());
         }
       }),
