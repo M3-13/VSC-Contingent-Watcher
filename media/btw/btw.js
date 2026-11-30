@@ -525,5 +525,26 @@
     }
   });
 
+  // Re-raster text after VS Code re-shows the panel (crisp at fractional display scaling).
+  function forceCrispRepaint() {
+    const b = document.body;
+    const once = () => {
+      b.style.transform = 'translateZ(0)';
+      void b.offsetHeight;
+      requestAnimationFrame(() => {
+        b.style.transform = '';
+      });
+    };
+    once();
+    setTimeout(once, 120);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      forceCrispRepaint();
+    }
+  });
+  window.addEventListener('resize', () => forceCrispRepaint());
+  window.addEventListener('focus', () => forceCrispRepaint());
+
   vscode.postMessage({ type: 'ready' });
 })();

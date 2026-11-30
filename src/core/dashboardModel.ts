@@ -256,4 +256,4 @@ export type WebviewMessage =
   | { type: 'command'; command: DashboardCommand }
   | { type: 'setSetting'; key: DashboardSettingKey; value: unknown };
 
-export type ExtensionMessage = { type: 'model'; model: DashboardModel };
+export type ExtensionMessage = { type: 'model'; model: DashboardModel } | { type: 'shown' };

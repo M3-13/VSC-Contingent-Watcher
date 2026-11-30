@@ -27,7 +27,6 @@ body {
   font-family: var(--vscode-font-family);
   font-size: var(--vscode-font-size, 13px);
   line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
 }
 
 .sr-only {
