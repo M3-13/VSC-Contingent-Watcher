@@ -1799,6 +1799,9 @@
   window.addEventListener('message', (ev) => {
     const msg = ev.data;
     if (msg && msg.type === 'model' && msg.model) {
+      if (msg.model.state === 'loading' && model && model.state === 'ok') {
+        return; // keep showing the last data instead of flashing the skeleton
+      }
       const finished = (refreshPending || (model && model.refreshing)) && !msg.model.refreshing;
       const json = JSON.stringify(msg.model);
       const same = json === lastJson;
