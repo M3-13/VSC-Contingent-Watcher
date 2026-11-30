@@ -7,10 +7,10 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 - Zeigt verbleibendes Kontingent, Verbrauch, Prozent oder Tagesbudget in der Statusleiste. Das Icon zeigt den Füllstand.
 - **Dashboard** (Klick auf die Statusleiste oder das Icon in der Activity Bar) mit 4 Tabs:
   - **Übersicht:** Tachometer, Heute, Tagesbudget, Tempo, Puffer, Prognose, Tagesdiagramm und ein Hinweis gegen Verfall
-  - **Verlauf:** woran du gearbeitet hast und wie lange (aktive Zeit pro Git-Branch, mit Verbrauch), Monatsrückblick, Verbrauch pro Modell
+  - **Verlauf:** woran du gearbeitet hast und wie lange (aktive Zeit und Verbrauch; ein Arbeitspaket endet mit deinem Commit – auch auf main/master – oder mit *Aufgabe abschließen*; Commits zum selben Ticket werden zusammengefasst), Monatsrückblick, Verbrauch pro Modell
   - **Tipps:** Spartipps passend zur aktuellen Lage
   - **Einstellungen:** Anzeige, Warnungen, Budget, Akzentfarbe, Statusleisten-Icon und -Farbe, Copilot-Schalter
-- **`@btw` – Nebenfrage wie in Claude Code:** Tippe in deinem Chat `@btw deine Frage`. Die Antwort erscheint in einem **btw-Fenster neben dem Editor** (oder einem eigenen Fenster). Sie kennt den Verlauf dieses Chats und deinen Editor und nutzt das im Chat gewählte Modell (optional ein Gratis-Modell). Im Chat selbst steht nur eine kurze Zeile. Ohne Warten: `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` öffnet das btw-Fenster mit eigenem Eingabefeld. Fragen dort werden sofort beantwortet, auch während ein Agent im Chat arbeitet.
+- **btw – Nebenfrage wie in Claude Code:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` öffnet ein schmales btw-Fenster neben dem Editor, auch während der Agent arbeitet. Eine Frage, eine Antwort, sofort. btw kennt den Kontext deiner laufenden Chat-Sitzung (aus dem lokalen Chat-Speicher von VS Code: letzte Runden inklusive dem, was der Agent getan hat), die nicht committeten Git-Änderungen, die zuletzt bearbeiteten Dateien und deinen Editor. Es antwortet mit dem Modell der Sitzung. Im Chat landet nichts, keine neue Sitzung, und `Esc` bringt dich zurück in den Chat. Alternativ im Chat selbst: `/btw deine Frage` (ab VS Code 1.110 beantwortet der Agent sie kurz und arbeitet danach weiter).
 - **Credits statt Requests:** Meldet GitHub AI-Credits (nutzungsbasierte Abrechnung), zeigt die Extension Credits an. Das ist einstellbar über `contingentWatcher.unit`.
 - **Bedarf (geschätzt):** wie viel dein Monat bei deinem Tempo gebraucht hätte, auch wenn das Kontingent schon leer ist, und wie viel pro Tag gereicht hätte.
 - **Hinweis gegen Verfall:** In der letzten Monatswoche meldet die Extension, wenn ein Teil des Kontingents voraussichtlich ungenutzt verfällt.
@@ -45,12 +45,11 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 | `contingentWatcher.statusBar.icon` | `gauge` | Icon-Stil: `gauge`, `battery`, `ring`, `bars`, `none`. |
 | `contingentWatcher.statusBar.color` | `auto` | Farbe des Statusleisten-Eintrags (Vorlage oder `#hex`). |
 | `contingentWatcher.warnings.surplusHint` | `true` | Hinweis, wenn Kontingent ungenutzt verfallen würde. |
-| `contingentWatcher.activity.enabled` | `true` | Aktive Zeit und Verbrauch pro Git-Branch aufzeichnen (nur lokal). |
-| `contingentWatcher.btw.includeChat` | `true` | Den aktuellen Copilot-Chat als Kontext für btw nutzen (lokal gelesen). |
+| `contingentWatcher.activity.enabled` | `true` | Aktive Zeit und Verbrauch pro Arbeitspaket (bis zum nächsten eigenen Commit) aufzeichnen (nur lokal). |
+| `contingentWatcher.activity.ticketPattern` | Jira, `#123`, `AB#123` | Regex für Ticket-IDs in Commit-Nachricht und Branch-Name. |
+| `contingentWatcher.activity.ticketUrl` | leer | Link-Vorlage, z. B. `https://jira.example.com/browse/{id}`. |
 | `contingentWatcher.unit` | `auto` | Anzeige: `auto` (Credits, wenn vorhanden), `credits` oder `requests`. |
-| `contingentWatcher.btw.openIn` | `side` | Wo das btw-Fenster aufgeht: `side` (neben dem Editor) oder `window` (eigenes Fenster). |
-| `contingentWatcher.btw.model` | `chat` | Modell für btw: `chat` (wie im Chat) oder `included` (Gratis-Modell). |
-| `contingentWatcher.chat.preferredModels` | `gpt-5-mini, gpt-4.1, gpt-4o` | Gratis-Modelle für btw im Modus `included` (nur inklusive Modelle eintragen). |
+| `contingentWatcher.btw.includeChat` | `true` | btw darf die aktuelle Chat-Sitzung lesen (lokaler Chat-Speicher von VS Code). |
 
 ## Befehle
 

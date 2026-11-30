@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- btw-Fenster (Strg+Alt+Umschalt+B): eine Nebenfrage neben dem Chat, im Extension-Design, ohne Session-Wechsel; Kontext aus Session (inkl. Agent-Aktionen), Git-Diff, bearbeiteten Dateien und Editor; Modell der Session
+- `/btw` zusätzlich als Slash-Befehl im Chat (Steering, VS Code ≥ 1.110)
+- Verlauf: Arbeit endet mit eigenem Commit (auch auf main), Tickets (PROJ-123, #45, AB#12) bündeln Commits, manuelle Aufgaben, optionaler Ticket-Link
+- Übersicht: Widget folgt dem gewählten Stil (Tachometer, Batterie, Ring, Balken); darunter nur „Monat vergangen“
+- Zuverlässiger Auto-Refresh, Animation beim manuellen Refresh
+
 ## 0.2.0
 
 - Arbeitstage frei wählbar (z. B. Teilzeit Mo/Di/Do): Budget, Tempo, Prognose und Streak rechnen nur mit diesen Tagen

@@ -1,29 +1,21 @@
-/** Message building and streaming for btw side questions. */
+/** Streams a btw answer from a language model. */
 import * as vscode from 'vscode';
-import { friendlyError } from '../chat/lm';
-import { BtwContext, buildInstructionMessage, buildQuestionMessage } from './prompt';
-
-export function buildBtwMessages(question: string, ctx: BtwContext): vscode.LanguageModelChatMessage[] {
-  return [
-    vscode.LanguageModelChatMessage.User(buildInstructionMessage(ctx)),
-    vscode.LanguageModelChatMessage.User(buildQuestionMessage(question)),
-  ];
-}
+import { errMessage } from './model';
+import { BtwPrompt } from './prompt';
 
 export type StreamResult = { kind: 'done' } | { kind: 'cancelled' } | { kind: 'error'; message: string };
 
 /** Streams the answer to `onText`. Never throws. */
 export async function streamBtwAnswer(
   model: vscode.LanguageModelChat,
-  question: string,
-  ctx: BtwContext,
+  prompt: BtwPrompt,
   onText: (fragment: string) => void,
   token: vscode.CancellationToken,
 ): Promise<StreamResult> {
   try {
     const res = await model.sendRequest(
-      buildBtwMessages(question, ctx),
-      { justification: vscode.l10n.t('btw answers quick side questions with the model you use in Copilot Chat') },
+      [vscode.LanguageModelChatMessage.User(prompt.context), vscode.LanguageModelChatMessage.User(prompt.question)],
+      { justification: vscode.l10n.t('btw answers a side question about your Copilot session') },
       token,
     );
     for await (const fragment of res.text) {
@@ -33,7 +25,7 @@ export async function streamBtwAnswer(
       onText(fragment);
     }
   } catch (err) {
-    if (token.isCancellationRequested || isCancellation(err)) {
+    if (token.isCancellationRequested || err instanceof vscode.CancellationError || (err instanceof Error && err.name === 'Canceled')) {
       return { kind: 'cancelled' };
     }
     return { kind: 'error', message: friendlyError(err) };
@@ -41,6 +33,18 @@ export async function streamBtwAnswer(
   return token.isCancellationRequested ? { kind: 'cancelled' } : { kind: 'done' };
 }
 
-function isCancellation(err: unknown): boolean {
-  return err instanceof vscode.CancellationError || (err instanceof Error && err.name === 'Canceled');
+export function friendlyError(err: unknown): string {
+  if (err instanceof vscode.LanguageModelError) {
+    switch (err.code) {
+      case vscode.LanguageModelError.NoPermissions.name:
+        return vscode.l10n.t('Permission to use the model was not granted. Ask again and allow access when prompted.');
+      case vscode.LanguageModelError.Blocked.name:
+        return vscode.l10n.t('The request was blocked (content filter or quota).');
+      case vscode.LanguageModelError.NotFound.name:
+        return vscode.l10n.t('The model was not found. It may have been retired; choose another model.');
+      default:
+        return vscode.l10n.t('The model request failed: {0}', err.message);
+    }
+  }
+  return vscode.l10n.t('The model request failed: {0}', errMessage(err));
 }

@@ -179,7 +179,7 @@ export const TIPS: Tip[] = [
   {
     id: "sideQuestions",
     when: ["general", "ahead"],
-    text: "Ask quick side questions with @btw (or in a separate chat) so they don't bloat the context of your main task.",
+    text: "Need to know something while the agent works? Press Ctrl+Alt+Shift+B for a btw side question: answered right away with your session's context, without interrupting the agent.",
   },
   {
     id: "planMonthStart",

@@ -13,6 +13,9 @@
  *   splice), `{ kind: 3, k: path }` (delete). Lines that are a whole session or a
  *   single request object are accepted too.
  *
+ * Besides the conversation it extracts what the agent did (tool calls, terminal
+ * commands, edited files), the session's title and its model.
+ *
  * No vscode import: unit-testable with node:test.
  */
 
@@ -76,6 +79,10 @@ export interface ChatSessionInfo {
   snapshot?: ChatSnapshot;
   /** Model selected in the chat (e.g. "copilot/claude-sonnet-4.5"), if recorded. */
   modelId?: string;
+  /** The session's title, or its first user prompt (shortened). */
+  title?: string;
+  /** Files the agent edited or created, most recent first (URI strings or paths, unique). */
+  touchedFiles: string[];
 }
 
 /** Parses the text of a session file (JSON or JSONL) into recent turns. */
@@ -94,6 +101,8 @@ export function parseChatSessionInfo(text: string, opts: ParseOptions = {}): Cha
     const info: ChatSessionInfo = {
       snapshot: turns.length ? selectRecentTurns(turns, opts) : undefined,
       modelId: extractSessionModel(session),
+      title: sessionTitle(session, turns),
+      touchedFiles: touchedFiles(session, opts),
     };
     return info.snapshot || info.modelId ? info : undefined;
   } catch {
@@ -333,7 +342,7 @@ export function extractTurns(session: Obj, opts: ParseOptions = {}): ChatTurn[] 
     if (user && skipPrefixes.some((p) => user.toLowerCase().startsWith(p))) {
       continue;
     }
-    const assistant = responseText(r.response).trim();
+    const assistant = analyzeResponse(r.response).text.trim();
     if (!user && !assistant) {
       continue;
     }
@@ -360,22 +369,49 @@ export function requestText(r: Obj): string {
 }
 
 export function responseText(resp: unknown): string {
-  let parts: unknown[] = [];
+  return analyzeResponse(resp).text;
+}
+
+/** What one response says and does: its text (with agent actions as lines) and the files it edited. */
+export interface ResponseAnalysis {
+  text: string;
+  /** Edited/created files in order of appearance (URI strings or paths). */
+  edited: string[];
+}
+
+function responseParts(resp: unknown): unknown[] | string {
   if (Array.isArray(resp)) {
-    parts = resp;
-  } else if (isObj(resp)) {
-    if (Array.isArray(resp.value)) {
-      parts = resp.value;
-    } else if (Array.isArray(resp.parts)) {
-      parts = resp.parts;
-    } else if (typeof resp.value === 'string') {
-      return resp.value;
-    }
-  } else if (typeof resp === 'string') {
     return resp;
   }
+  if (isObj(resp)) {
+    if (Array.isArray(resp.value)) {
+      return resp.value;
+    }
+    if (Array.isArray(resp.parts)) {
+      return resp.parts;
+    }
+    if (typeof resp.value === 'string') {
+      return resp.value;
+    }
+  }
+  return typeof resp === 'string' ? resp : [];
+}
 
+const EDIT_TOOL = /edit|create|replace|insert|write|apply|patch/i;
+const TERMINAL_TOOL = /terminal|shell|run_?command|runInTerminal/i;
+
+export function analyzeResponse(resp: unknown): ResponseAnalysis {
+  const parts = responseParts(resp);
+  if (typeof parts === 'string') {
+    return { text: parts, edited: [] };
+  }
   let text = '';
+  const edited: string[] = [];
+  const addEdited = (ref: string | undefined) => {
+    if (ref && !edited.includes(ref)) {
+      edited.push(ref);
+    }
+  };
   const push = (s: string, block = false) => {
     if (!s) {
       return;
@@ -414,30 +450,115 @@ export function responseText(resp: unknown): string {
       }
       case 'toolInvocation':
       case 'toolInvocationSerialized': {
+        const toolId = str(p.toolId) ?? '';
+        const data = isObj(p.toolSpecificData) ? p.toolSpecificData : undefined;
+        const command = data ? terminalCommand(data) : undefined;
         const msg = mdText(p.pastTenseMessage) ?? mdText(p.invocationMessage);
-        if (msg) {
-          push('[tool] ' + oneLine(msg, MAX_TOOL_LINE), true);
+        if (command || (data && str(data.kind) === 'terminal') || TERMINAL_TOOL.test(toolId)) {
+          push('[ran] ' + oneLine(command ?? plainLinks(msg ?? toolId), MAX_TOOL_LINE), true);
+        } else if (msg || toolId) {
+          push('[tool] ' + oneLine(plainLinks(msg ?? toolId), MAX_TOOL_LINE), true);
+        }
+        if (EDIT_TOOL.test(toolId)) {
+          for (const ref of [...uriRefs(p.resultDetails), ...uriRefs(data), ...fileLinks(msg)]) {
+            addEdited(ref);
+          }
         }
         break;
       }
-      case 'textEditGroup': {
-        const name = refName(p.uri);
-        if (name) {
-          push('[edited ' + name + ']', true);
+      case 'textEditGroup':
+      case 'codeblockUri': {
+        const ref = uriRef(p.uri);
+        if (ref) {
+          addEdited(ref);
+          if (kind === 'textEditGroup') {
+            push('[edited ' + baseName(ref) + ']', true);
+          }
         }
-        break;
-      }
-      case 'warning':
-      case 'progressMessage': {
-        // Transient/status output: not useful as conversation context.
         break;
       }
       default:
-        // thinking, codeblockUri, confirmation, … : skip.
+        // thinking, warning, progressMessage, confirmation, undoStop, … : not conversation content.
         break;
     }
   }
-  return text;
+  return { text, edited };
+}
+
+/** The command line of a terminal tool call, if recorded. */
+function terminalCommand(data: Obj): string | undefined {
+  const cl = data.commandLine;
+  if (isObj(cl)) {
+    return str(cl.userEdited) ?? str(cl.toolEdited) ?? str(cl.original);
+  }
+  return str(cl) ?? str(data.command);
+}
+
+/** "[label](file:///x)" → "label" (or the file name) so tool lines stay readable. */
+function plainLinks(s: string): string {
+  return s.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => label || baseName(url));
+}
+
+function fileLinks(s: string | undefined): string[] {
+  return s ? [...s.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map((m) => m[1]) : [];
+}
+
+/** A serialized URI ({ external | fsPath | path }) or a URI string. */
+function uriRef(v: unknown): string | undefined {
+  if (typeof v === 'string') {
+    return /^[a-z][\w+.-]*:\/\//i.test(v) || v.startsWith('/') ? v : undefined;
+  }
+  if (!isObj(v)) {
+    return undefined;
+  }
+  if (isObj(v.uri)) {
+    return uriRef(v.uri);
+  }
+  const scheme = str(v.scheme);
+  return str(v.external) ?? str(v.fsPath) ?? (!scheme || scheme === 'file' ? str(v.path) : undefined);
+}
+
+function uriRefs(v: unknown): string[] {
+  if (Array.isArray(v)) {
+    return v.map(uriRef).filter((x): x is string => !!x);
+  }
+  const one = uriRef(v);
+  return one ? [one] : [];
+}
+
+function baseName(ref: string): string {
+  return decodeURIComponent(ref.replace(/[?#].*$/, '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ref);
+}
+
+// ------------------------------------------------------------------ title and touched files
+
+const MAX_TITLE = 60;
+
+/** The session's custom title, else its first (non-skipped) user prompt, shortened to one line. */
+export function sessionTitle(session: Obj, turns: readonly ChatTurn[]): string | undefined {
+  const custom = str(session.customTitle) ?? str(session.title);
+  const raw = custom?.trim() || turns.find((t) => t.user.trim())?.user;
+  return raw ? oneLine(raw, MAX_TITLE) : undefined;
+}
+
+/** Files the agent edited, most recent request first; skipped (side-question) requests are ignored. */
+export function touchedFiles(session: Obj, opts: ParseOptions = {}): string[] {
+  const requests = Array.isArray(session.requests) ? session.requests : [];
+  const skipPrefixes = (opts.skipPrefixes ?? []).map((p) => p.toLowerCase());
+  const out: string[] = [];
+  for (let i = requests.length - 1; i >= 0; i--) {
+    const r = requests[i];
+    if (!isObj(r) || skipPrefixes.some((p) => requestText(r).trim().toLowerCase().startsWith(p))) {
+      continue;
+    }
+    const edited = analyzeResponse(r.response).edited;
+    for (let j = edited.length - 1; j >= 0; j--) {
+      if (!out.includes(edited[j])) {
+        out.push(edited[j]);
+      }
+    }
+  }
+  return out;
 }
 
 function refName(ref: unknown): string | undefined {

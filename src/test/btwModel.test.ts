@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractSessionModel, parseChatSessionInfo } from '../btw/chatSessionParse';
-import { btwModeOf, matchModel, stripVendor } from '../btw/modelMatch';
+import { matchModel, stripVendor } from '../btw/modelMatch';
 
 const req = (text: string, extra: Record<string, unknown> = {}) => ({ message: { text }, response: [{ value: 'ok' }], ...extra });
 
@@ -88,14 +88,6 @@ test('user-typed prefix only with allowPrefix (shortest family wins)', () => {
   assert.equal(matchModel(models, 'claude-sonnet', { allowPrefix: true })?.id, 'claude-sonnet-4');
   assert.equal(matchModel(models, 'gemini', { allowPrefix: true })?.id, 'gemini-2.5-pro-xyz');
   assert.equal(matchModel(models, 'llama', { allowPrefix: true }), undefined);
-});
-
-test('btwModeOf', () => {
-  assert.equal(btwModeOf('chat'), 'chat');
-  assert.equal(btwModeOf(' Included '), 'included');
-  assert.equal(btwModeOf(''), 'chat');
-  assert.equal(btwModeOf(undefined), 'chat');
-  assert.equal(btwModeOf('gpt-5'), 'chat');
 });
 
 test("@btw's own turns are skipped, but the chat's model is still read from them", () => {

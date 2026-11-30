@@ -2,7 +2,7 @@
   "name": "copilot-contingent-watcher",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "m3-13",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -11,7 +11,7 @@
     "url": "https://github.com/m3-13/vsc-contingent-watcher"
   },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.110.0"
   },
   "categories": [
     "Other",
@@ -215,23 +215,24 @@
         "category": "Copilot Contingent"
       },
       {
-        "command": "contingentWatcher.btw",
-        "title": "%cmd.btw%",
+        "command": "contingentWatcher.startTask",
+        "title": "%cmd.startTask%",
         "category": "Copilot Contingent"
       },
       {
-        "command": "contingentWatcher.btw.show",
-        "title": "%cmd.btwShow%",
+        "command": "contingentWatcher.finishTask",
+        "title": "%cmd.finishTask%",
+        "category": "Copilot Contingent"
+      },
+      {
+        "command": "contingentWatcher.btw",
+        "title": "%cmd.btw%",
         "category": "Copilot Contingent"
       }
     ],
-    "chatParticipants": [
+    "chatPromptFiles": [
       {
-        "id": "contingentWatcher.btw",
-        "name": "btw",
-        "fullName": "btw",
-        "description": "%chat.btw.description%",
-        "isSticky": false
+        "path": "./prompts/btw.prompt.md"
       }
     ],
     "viewsContainers": {
@@ -438,35 +439,16 @@
           "default": true,
           "markdownDescription": "%cfg.activity%"
         },
-        "contingentWatcher.chat.preferredModels": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [
-            "gpt-5-mini",
-            "gpt-4.1",
-            "gpt-4o"
-          ],
-          "markdownDescription": "%cfg.preferredModels%"
-        },
-        "contingentWatcher.btw.includeChat": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%cfg.btwIncludeChat%"
-        },
-        "contingentWatcher.btw.model": {
+        "contingentWatcher.activity.ticketPattern": {
           "type": "string",
-          "enum": [
-            "chat",
-            "included"
-          ],
-          "enumDescriptions": [
-            "%cfg.btwModel.chat%",
-            "%cfg.btwModel.included%"
-          ],
-          "default": "chat",
-          "markdownDescription": "%cfg.btwModel%"
+          "default": "\\bAB#\\d+\\b|\\b(?!(?:UTF|SHA|ISO|RFC|CVE|HTTP)-)[A-Z][A-Z0-9]+-\\d+\\b|(?<![\\w#&])#\\d+\\b",
+          "markdownDescription": "%cfg.activityTicketPattern%"
+        },
+        "contingentWatcher.activity.ticketUrl": {
+          "type": "string",
+          "default": "",
+          "pattern": "^(https?://\\S*)?$",
+          "markdownDescription": "%cfg.activityTicketUrl%"
         },
         "contingentWatcher.unit": {
           "type": "string",
@@ -483,18 +465,10 @@
           "default": "auto",
           "markdownDescription": "%cfg.unit%"
         },
-        "contingentWatcher.btw.openIn": {
-          "type": "string",
-          "enum": [
-            "side",
-            "window"
-          ],
-          "enumDescriptions": [
-            "%cfg.btwOpenIn.side%",
-            "%cfg.btwOpenIn.window%"
-          ],
-          "default": "side",
-          "markdownDescription": "%cfg.btwOpenIn%"
+        "contingentWatcher.btw.includeChat": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%cfg.btwIncludeChat%"
         }
       }
     },
@@ -560,12 +534,13 @@
     ]
   },
   "scripts": {
-    "compile": "tsc -p ./",
+    "compile": "npm run clean && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "lint": "tsc -p ./ --noEmit",
     "test": "npm run compile && node --test \"out/test/*.test.js\"",
     "package": "vsce package",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "npm run compile",
+    "clean": "node -e \"require('fs').rmSync('out',{recursive:true,force:true})\""
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

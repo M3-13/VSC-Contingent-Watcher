@@ -1,11 +1,16 @@
 /**
- * Gathers the context for a btw side question: a snapshot of the most recent
- * local Copilot chat session (best effort) and of the active editor.
- * Never throws; missing parts are simply left out.
+ * Gathers the context for a btw side question, all read-only and local:
+ * - the working Copilot chat session (newest session with real, non-btw turns),
+ *   read from VS Code's chat storage: recent turns incl. agent actions, title, model;
+ * - uncommitted git changes (built-in git extension);
+ * - contents of the files the agent touched most recently;
+ * - the active editor (selection or lines around the cursor) and its problems.
+ * Never throws; missing parts are left out. Logs contain no content.
  */
 import * as vscode from 'vscode';
-import { isWorkingSession, parseChatSessionInfo } from './chatSessionParse';
-import { BtwChatContext, BtwContext, ContextLabels, EditorDiagnostic, EditorSnapshot, describeContext } from './prompt';
+import { ChatSessionInfo, isWorkingSession, parseChatSessionInfo } from './chatSessionParse';
+import { BtwContext, EditorDiagnostic, EditorSnapshot, FileContent, GitChange, GitContext, SessionContext } from './prompt';
+import { hunkStart } from './gitText';
 
 const CURSOR_RADIUS = 30;
 const MAX_EDITOR_CHARS = 8000;
@@ -17,66 +22,91 @@ const MAX_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
 /** Read at most this many of the newest session files when looking for the working session. */
 const SESSION_CANDIDATES = 8;
-
-/** The @btw chat participant; its own turns are side questions, not part of the main conversation. */
-export const BTW_PARTICIPANT_ID = 'contingentWatcher.btw';
-const SKIP = { skipAgentIds: [BTW_PARTICIPANT_ID], skipPrefixes: ['@btw'] };
+/** /btw (prompt file) turns are side questions, not part of the main conversation. */
+const SKIP = { skipPrefixes: ['/btw'], maxTurns: 8, maxChars: 16000, maxCharsPerMessage: 5000 };
+const MAX_DIFF_FILES = 12;
+const MAX_DIFF_CHARS = 6000;
+const TOUCHED_FILES = 3;
+const FILE_LINES = 150;
+const MAX_FILE_CHARS = 7000;
 
 export interface GatherOptions {
   /** Defaults to the `contingentWatcher.btw.includeChat` setting. */
   includeChat?: boolean;
-  includeEditor?: boolean;
   log?: (message: string) => void;
 }
 
-export async function gatherBtwContext(ext: vscode.ExtensionContext, opts: GatherOptions = {}): Promise<BtwContext> {
+export interface SessionHeader {
+  title?: string;
+  modelId?: string;
+}
+
+/** Title and model of the working session (cheap; for the window header). */
+export async function readSessionHeader(ext: vscode.ExtensionContext, log: (m: string) => void = () => undefined): Promise<SessionHeader> {
+  try {
+    const found = await findWorkingSession(ext, log);
+    return { title: found?.info.title, modelId: found?.info.modelId };
+  } catch {
+    return {};
+  }
+}
+
+export async function gatherBtwContext(
+  ext: vscode.ExtensionContext,
+  opts: GatherOptions = {},
+): Promise<{ ctx: BtwContext; modelId?: string }> {
   const log = opts.log ?? (() => undefined);
   const includeChat =
     opts.includeChat ?? vscode.workspace.getConfiguration('contingentWatcher').get<boolean>('btw.includeChat', true) !== false;
-  const ctx: BtwContext = {};
+  const ctx: BtwContext = { files: [] };
+  let modelId: string | undefined;
+  let touched: string[] = [];
   try {
-    // The session is always read for the chat's model; its content is only used with includeChat.
-    const latest = await readLatestChat(ext, log, includeChat);
-    ctx.chatModelId = latest.modelId;
-    if (includeChat) {
-      ctx.chat = latest.chat;
+    const found = await findWorkingSession(ext, log);
+    if (found) {
+      modelId = found.info.modelId;
+      touched = found.info.touchedFiles;
+      const snap = found.info.snapshot;
+      if (includeChat && snap) {
+        ctx.session = {
+          title: found.info.title,
+          modelId,
+          turns: snap.turns,
+          totalTurns: snap.totalTurns,
+          ageMinutes: Math.max(0, (Date.now() - found.file.mtime) / 60000),
+        } satisfies SessionContext;
+      }
     }
   } catch (err) {
     log(`btw: chat session unavailable (${err instanceof Error ? err.message : String(err)})`);
   }
   if (!includeChat) {
     log('btw: chat content not used (contingentWatcher.btw.includeChat is off)');
+    touched = [];
   }
-  if (opts.includeEditor !== false) {
-    try {
-      ctx.editor = editorSnapshot();
-    } catch {
-      // ignore
-    }
+  try {
+    ctx.git = await gitContext(touched, log);
+  } catch (err) {
+    log(`btw: git changes unavailable (${err instanceof Error ? err.message : String(err)})`);
   }
-  return ctx;
+  try {
+    ctx.files = await touchedFileContents(touched, ctx.git);
+  } catch {
+    // ignore
+  }
+  try {
+    ctx.editor = editorSnapshot();
+  } catch {
+    // ignore
+  }
+  log(
+    `btw: context: ${ctx.session?.turns.length ?? 0} turns, ${ctx.git?.changes.length ?? 0} changed files, ` +
+      `${ctx.files.length} touched files, editor ${ctx.editor ? ctx.editor.kind : 'none'}`,
+  );
+  return { ctx, modelId };
 }
 
-/** Localised labels for {@link describeContext}. */
-export function contextLabels(): ContextLabels {
-  return {
-    chatOne: vscode.l10n.t('chat (1 turn)'),
-    chatMany: vscode.l10n.t('chat ({0} turns)', '{0}'),
-    selection: vscode.l10n.t('editor selection in {0}', '{0}'),
-    cursor: vscode.l10n.t('editor around line {0} in {1}', '{0}', '{1}'),
-    problemOne: vscode.l10n.t('1 problem'),
-    problemMany: vscode.l10n.t('{0} problems', '{0}'),
-    referenceOne: vscode.l10n.t('1 reference'),
-    referenceMany: vscode.l10n.t('{0} references', '{0}'),
-    none: vscode.l10n.t('none'),
-  };
-}
-
-export function describeBtwContext(ctx: BtwContext): string {
-  return describeContext(ctx, contextLabels());
-}
-
-// ------------------------------------------------------------------ chat
+// ------------------------------------------------------------------ chat session
 
 /** Directories where VS Code persists chat sessions for this window. */
 function sessionDirs(ext: vscode.ExtensionContext): vscode.Uri[] {
@@ -125,44 +155,16 @@ async function listSessionFiles(dir: vscode.Uri): Promise<SessionFile[]> {
  * modified session file with turns other than @btw side questions, and returns
  * its recent turns and model.
  */
-async function readLatestChat(
-  ext: vscode.ExtensionContext,
-  log: (m: string) => void,
-  wantTurns: boolean,
-): Promise<{ chat?: BtwChatContext; modelId?: string }> {
-  const found = await findWorkingSession(ext, log);
-  if (!found) {
-    return {};
-  }
-  const { info, file, fallbackModel } = found;
-  if (!info) {
-    return { modelId: fallbackModel };
-  }
-  const snap = info.snapshot!;
-  log(
-    `btw: working chat session ${file.name}: ${snap.turns.length} of ${snap.totalTurns} turns` +
-      (snap.truncated ? ' (shortened)' : '') +
-      (info.modelId ? `, model ${info.modelId}` : '') +
-      (wantTurns ? '' : ' (content not used)'),
-  );
-  return {
-    chat: wantTurns ? { ...snap, ageMinutes: Math.max(0, (Date.now() - file.mtime) / 60000) } : undefined,
-    modelId: info.modelId ?? fallbackModel,
-  };
-}
-
-/** The most recently modified session with turns besides @btw (empty chats are skipped). */
 async function findWorkingSession(
   ext: vscode.ExtensionContext,
   log: (m: string) => void,
-): Promise<{ name: string; file: SessionFile; info?: ReturnType<typeof parseChatSessionInfo>; fallbackModel?: string } | undefined> {
+): Promise<{ file: SessionFile; info: ChatSessionInfo } | undefined> {
   const files = (await Promise.all(sessionDirs(ext).map(listSessionFiles))).flat().sort((a, b) => b.mtime - a.mtime);
   if (files.length === 0) {
     log('btw: no local chat sessions found');
     return undefined;
   }
   const now = Date.now();
-  let fallbackModel: string | undefined;
   for (const f of files.slice(0, SESSION_CANDIDATES)) {
     if (now - f.mtime > MAX_SESSION_AGE_MS) {
       log(`btw: chat session ${f.name} is older than 24 h, not used`);
@@ -179,15 +181,158 @@ async function findWorkingSession(
       continue;
     }
     const info = parseChatSessionInfo(text, SKIP);
-    fallbackModel ??= info?.modelId;
-    if (!isWorkingSession(info) || !info?.snapshot) {
-      log(`btw: chat session ${f.name} has no turns besides side questions, skipped`);
-      continue;
+    if (info && isWorkingSession(info)) {
+      log(
+        `btw: working chat session ${f.name}: ${info.snapshot?.turns.length} of ${info.snapshot?.totalTurns} turns, ` +
+          `${info.touchedFiles.length} touched files${info.modelId ? `, model ${info.modelId}` : ''}`,
+      );
+      return { file: f, info };
     }
-    return { name: f.name, file: f, info, fallbackModel };
   }
   log('btw: no working chat session found');
-  return fallbackModel !== undefined && files[0] ? { name: files[0].name, file: files[0], fallbackModel } : undefined;
+  return undefined;
+}
+
+// ------------------------------------------------------------------ git
+
+const GIT_STATUS: Record<number, string> = {
+  0: 'modified (staged)',
+  1: 'added (staged)',
+  2: 'deleted (staged)',
+  3: 'renamed (staged)',
+  4: 'copied (staged)',
+  5: 'modified',
+  6: 'deleted',
+  7: 'untracked',
+  9: 'added',
+  10: 'type changed',
+};
+
+interface GitRawChange {
+  uri: vscode.Uri;
+  status: number;
+}
+interface GitRepository {
+  rootUri: vscode.Uri;
+  state: {
+    HEAD?: { name?: string };
+    indexChanges: GitRawChange[];
+    workingTreeChanges: GitRawChange[];
+    untrackedChanges?: GitRawChange[];
+  };
+  diffWithHEAD(path: string): Promise<string>;
+}
+interface GitApi {
+  repositories: GitRepository[];
+}
+
+async function gitApi(): Promise<GitApi | undefined> {
+  const ext = vscode.extensions.getExtension<{ enabled?: boolean; getAPI(v: 1): GitApi }>('vscode.git');
+  if (!ext) {
+    return undefined;
+  }
+  const exp = ext.isActive ? ext.exports : await ext.activate();
+  return exp && exp.enabled !== false ? exp.getAPI(1) : undefined;
+}
+
+function contains(root: vscode.Uri, uri: vscode.Uri): boolean {
+  const r = root.fsPath.replace(/[\\/]+$/, '');
+  return uri.fsPath === r || uri.fsPath.startsWith(r + '/') || uri.fsPath.startsWith(r + '\\');
+}
+
+async function gitContext(touched: string[], log: (m: string) => void): Promise<GitContext | undefined> {
+  const api = await gitApi();
+  const repos = api?.repositories ?? [];
+  if (!repos.length) {
+    return undefined;
+  }
+  const hint = vscode.window.activeTextEditor?.document.uri ?? (touched[0] ? toUri(touched[0]) : undefined);
+  const repo = (hint && repos.find((r) => contains(r.rootUri, hint))) || repos[0];
+  const all = [...repo.state.indexChanges, ...repo.state.workingTreeChanges, ...(repo.state.untrackedChanges ?? [])];
+  const seen = new Map<string, GitRawChange>();
+  for (const c of all) {
+    if (!seen.has(c.uri.fsPath)) {
+      seen.set(c.uri.fsPath, c);
+    }
+  }
+  const rel = (u: vscode.Uri) => vscode.workspace.asRelativePath(u, false);
+  const changes: GitChange[] = [...seen.values()].map((c) => ({ path: rel(c.uri), status: GIT_STATUS[c.status] ?? 'changed' }));
+  // Diffs: files the agent touched first, then the rest.
+  const touchedSet = new Set(touched.map((t) => toUri(t)?.fsPath).filter(Boolean));
+  const ordered = [...seen.values()].sort((a, b) => Number(touchedSet.has(b.uri.fsPath)) - Number(touchedSet.has(a.uri.fsPath)));
+  const diffs: { path: string; diff: string }[] = [];
+  for (const c of ordered.slice(0, MAX_DIFF_FILES)) {
+    try {
+      let diff: string;
+      if (c.status === 7) {
+        const text = Buffer.from(await vscode.workspace.fs.readFile(c.uri)).toString('utf8');
+        diff = '(new, untracked file)\n' + text.split(/\r?\n/).slice(0, 80).map((l) => '+' + l).join('\n');
+      } else {
+        diff = await repo.diffWithHEAD(c.uri.fsPath);
+      }
+      if (diff.trim()) {
+        diffs.push({ path: rel(c.uri), diff: diff.length > MAX_DIFF_CHARS ? diff.slice(0, MAX_DIFF_CHARS) + '\n… [diff shortened]' : diff });
+      }
+    } catch {
+      // binary, deleted or unreadable: listed in `changes` only
+    }
+  }
+  log(`btw: git: ${changes.length} changed files, ${diffs.length} diffs`);
+  return { branch: repo.state.HEAD?.name, changes, diffs };
+}
+
+// ------------------------------------------------------------------ touched files
+
+function toUri(ref: string): vscode.Uri | undefined {
+  try {
+    return /^[a-z][\w+.-]*:\/\//i.test(ref) ? vscode.Uri.parse(ref) : vscode.Uri.file(ref);
+  } catch {
+    return undefined;
+  }
+}
+
+async function touchedFileContents(touched: string[], git: GitContext | undefined): Promise<FileContent[]> {
+  const out: FileContent[] = [];
+  for (const ref of touched) {
+    if (out.length >= TOUCHED_FILES) {
+      break;
+    }
+    const uri = toUri(ref);
+    if (!uri) {
+      continue;
+    }
+    let text: string;
+    try {
+      text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+    } catch {
+      continue; // deleted or not accessible
+    }
+    if (text.includes('\u0000')) {
+      continue; // binary
+    }
+    const path = vscode.workspace.asRelativePath(uri, false);
+    const lines = text.split(/\r?\n/);
+    // Around the first changed hunk if the file has a diff, else from the top.
+    const diff = git?.diffs.find((d) => d.path === path)?.diff;
+    const hunk = diff ? hunkStart(diff) : undefined;
+    const start = hunk ? Math.max(1, hunk - 20) : 1;
+    let body = lines
+      .slice(start - 1, start - 1 + FILE_LINES)
+      .map((l) => (l.length > MAX_LINE_CHARS ? l.slice(0, MAX_LINE_CHARS) + ' …' : l))
+      .join('\n');
+    if (body.length > MAX_FILE_CHARS) {
+      body = body.slice(0, MAX_FILE_CHARS) + '\n… [shortened]';
+    }
+    const languageId = (vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())?.languageId) ?? extLanguage(path);
+    out.push({ path, languageId, startLine: start, text: body });
+  }
+  return out;
+}
+
+function extLanguage(path: string): string {
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? '';
+  const map: Record<string, string> = { ts: 'typescript', tsx: 'tsx', js: 'javascript', jsx: 'jsx', py: 'python', md: 'markdown', json: 'json', css: 'css', html: 'html', java: 'java', go: 'go', rs: 'rust', cs: 'csharp', rb: 'ruby', php: 'php', sh: 'bash', yml: 'yaml', yaml: 'yaml' };
+  return map[ext] ?? ext;
 }
 
 // ------------------------------------------------------------------ editor
