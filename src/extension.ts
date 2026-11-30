@@ -530,7 +530,10 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     ctl,
     log,
-    vscode.window.registerWebviewViewProvider(DashboardViewProvider.viewId, ctl.dashboard),
+    // Keep the webview alive while hidden: switching views must not rebuild it (flicker).
+    vscode.window.registerWebviewViewProvider(DashboardViewProvider.viewId, ctl.dashboard, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
     // btw: a side question about the current chat session in its own small window
     // (the /btw prompt file, prompts/btw.prompt.md, is the in-chat alternative).
     btwWindow,
