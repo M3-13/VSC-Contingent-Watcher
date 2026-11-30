@@ -15,20 +15,31 @@
   let refreshPending = false;
   /** Show "updated just now" until this time (epoch ms). */
   let refreshedFlashUntil = 0;
-  let introPending = true;
+  /** JSON of the last rendered model, to skip identical updates. */
+  let lastJson = '';
+  /** Model revision; a panel is re-rendered when shown only if it was rendered for an older one. */
+  let rev = 0;
+  /** @type {Record<string, number>} */
+  const panelRev = {};
   let addingThreshold = false;
   /** @type {ResizeObserver | undefined} */
   let chartObserver;
   let chartWidth = 0;
 
   const TABS = ['overview', 'history', 'tips', 'settings'];
+  // State survives the webview being re-created (e.g. after switching views):
+  // the last model is rendered synchronously on load, so there is no skeleton flash.
   const saved = safe(() => vscode.getState()) || {};
   const ui = {
     tab: TABS.includes(saved.tab) ? saved.tab : 'overview',
+    /** Scroll position per tab. @type {Record<string, number>} */
+    scroll: saved.scroll && typeof saved.scroll === 'object' ? saved.scroll : {},
   };
+  /** The intro animation plays once per webview, never again after a re-creation. */
+  let introPending = !saved.introDone && !saved.model;
 
   function persist() {
-    safe(() => vscode.setState({ tab: ui.tab }));
+    safe(() => vscode.setState({ tab: ui.tab, scroll: ui.scroll, introDone: !introPending, model: model && model.state === 'ok' ? model : undefined }));
   }
 
   /** Mirrors ACCENT_PRESETS in src/core/appearance.ts. */
@@ -598,8 +609,11 @@
     const plotH = H - top - bottom;
     const n = days.length;
     const col = w / n;
-    const bw = Math.max(2, Math.min(18, col * 0.64));
+    // Whole-pixel geometry (the SVG is drawn 1:1 at the measured width), so edges stay crisp.
+    const edge = (i) => Math.round(i * col);
+    const bw = Math.max(2, Math.min(18, Math.round(col * 0.64)));
     const y = (v) => top + plotH - (v / yMax) * plotH;
+    const barH = (v) => Math.max(2, Math.round(base - y(v)));
     const base = top + plotH;
 
     let shade = '';
@@ -608,31 +622,33 @@
     let labels = '';
     const fullFmt = { weekday: 'short', day: 'numeric', month: 'short' };
     days.forEach((d, i) => {
-      const x0 = i * col;
-      const cx = x0 + col / 2;
+      const x0 = edge(i);
+      const cw = edge(i + 1) - x0;
+      const cx = x0 + cw / 2;
+      const bx = Math.round(cx - bw / 2);
       if (d.offDay) {
-        shade += `<rect class="c-off" x="${x0.toFixed(2)}" y="${top}" width="${col.toFixed(2)}" height="${plotH}"/>`;
+        shade += `<rect class="c-off" x="${x0}" y="${top}" width="${cw}" height="${plotH}"/>`;
       }
       if (d.exhausted) {
-        shade += `<rect class="c-empty" x="${x0.toFixed(2)}" y="${top}" width="${col.toFixed(2)}" height="${plotH}"/>`;
+        shade += `<rect class="c-empty" x="${x0}" y="${top}" width="${cw}" height="${plotH}"/>`;
       }
       let tip;
       if (d.future) {
         const b = d.offDay ? 0 : budget;
         if (b > 0) {
-          const h = Math.max(2, base - y(b));
-          bars += `<rect class="c-ghost" x="${(cx - bw / 2).toFixed(2)}" y="${(base - h).toFixed(2)}" width="${bw.toFixed(2)}" height="${h.toFixed(2)}" rx="2"/>`;
+          const h = barH(b);
+          bars += `<rect class="c-ghost" x="${bx + 0.5}" y="${base - h + 0.5}" width="${bw - 1}" height="${h - 1}" rx="2"/>`;
         }
         tip = d.exhausted ? `${fmtDate(d.day, fullFmt)} · ${raw('emptyNote')}` : `${fmtDate(d.day, fullFmt)} · ${raw('dailyBudget')}: ${fmt(b)}`;
       } else {
-        const h = d.used > 0 ? Math.max(2, base - y(d.used)) : 0;
+        const h = d.used > 0 ? barH(d.used) : 0;
         const cls = ['c-bar', i === todayIdx ? 'today' : '', d.offDay ? 'off' : '', d.estimated ? 'est' : '']
           .filter(Boolean)
           .join(' ');
         if (h > 0) {
-          bars += `<rect class="${cls}" x="${(cx - bw / 2).toFixed(2)}" y="${(base - h).toFixed(2)}" width="${bw.toFixed(2)}" height="${h.toFixed(2)}" rx="2"/>`;
+          bars += `<rect class="${cls}" x="${bx}" y="${base - h}" width="${bw}" height="${h}" rx="2"/>`;
         } else {
-          bars += `<rect class="c-zero" x="${(cx - bw / 2).toFixed(2)}" y="${base - 1.5}" width="${bw.toFixed(2)}" height="1.5" rx=".75"/>`;
+          bars += `<rect class="c-zero" x="${bx}" y="${base - 2}" width="${bw}" height="2" rx="1"/>`;
         }
         const notes = [
           i === todayIdx ? raw('legendToday') : '',
@@ -644,25 +660,25 @@
           .join(', ');
         tip = `${fmtDate(d.day, fullFmt)}: ${fmt(d.used)} ${q.unitLabel}${notes ? ` (${notes})` : ''}`;
       }
-      hits += `<rect class="c-hit" x="${x0.toFixed(2)}" y="0" width="${col.toFixed(2)}" height="${H}"><title>${esc(tip)}</title></rect>`;
+      hits += `<rect class="c-hit" x="${x0}" y="0" width="${cw}" height="${H}"><title>${esc(tip)}</title></rect>`;
 
       const isToday = i === todayIdx;
       const minGap = Math.ceil(18 / col);
       const regular = i % 7 === 0 && Math.abs(i - todayIdx) >= minGap && n - 1 - i >= Math.min(minGap, 2);
       if (isToday || regular) {
         const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-        const lx = i === 0 ? x0 + 1 : i === n - 1 ? x0 + col - 1 : cx;
-        labels += `<text class="c-label ${isToday ? 'today' : ''}" x="${lx.toFixed(2)}" y="${H - 4}" text-anchor="${anchor}">${d.day.getDate()}</text>`;
+        const lx = i === 0 ? x0 + 1 : i === n - 1 ? x0 + cw - 1 : Math.round(cx);
+        labels += `<text class="c-label ${isToday ? 'today' : ''}" x="${lx}" y="${H - 4}" text-anchor="${anchor}">${d.day.getDate()}</text>`;
       }
     });
 
     let plan = '';
     if (!q.unlimited && m.planPerDay > 0) {
-      const py = y(m.planPerDay).toFixed(2);
+      const py = Math.round(y(m.planPerDay)) + 0.5;
       plan = `<line class="c-plan" x1="0" x2="${w}" y1="${py}" y2="${py}"><title>${esc(raw('legendPlan'))}: ${esc(fmt(m.planPerDay))}</title></line>`;
     }
-    const todayX = todayIdx * col + col / 2;
-    const now = `<line class="c-now" x1="${todayX.toFixed(2)}" x2="${todayX.toFixed(2)}" y1="${top}" y2="${base}"/>`;
+    const todayX = Math.round((edge(todayIdx) + edge(todayIdx + 1)) / 2) + 0.5;
+    const now = `<line class="c-now" x1="${todayX}" x2="${todayX}" y1="${top}" y2="${base}"/>`;
 
     host.innerHTML = `<svg class="c-svg" width="${w}" height="${H}" viewBox="0 0 ${w} ${H}" focusable="false">
       <defs><pattern id="c-hatch" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)">
@@ -1333,7 +1349,7 @@
     const labels = { overview: t('tabOverview'), history: t('tabHistory'), tips: t('tabTips'), settings: t('tabSettings') };
     return `<div class="tabs" role="tablist" aria-label="${t('title')}">${TABS.map((id) => {
       const on = id === ui.tab;
-      return `<button class="tab" role="tab" id="tab-${id}" aria-selected="${on}" aria-controls="panel" tabindex="${on ? 0 : -1}" data-tab="${id}" data-k="tab-${id}">${labels[id]}</button>`;
+      return `<button class="tab" role="tab" id="tab-${id}" aria-selected="${on}" aria-controls="panel-${id}" tabindex="${on ? 0 : -1}" data-tab="${id}" data-k="tab-${id}">${labels[id]}</button>`;
     }).join('')}</div>`;
   }
 
@@ -1353,8 +1369,8 @@
       <div class="tip-foot"><button class="link subtle" data-cmd="openWalkthrough" data-k="guide">${icon.book}${t('openGuide')}</button></div>`;
   }
 
-  function panel() {
-    switch (ui.tab) {
+  function panel(id) {
+    switch (id) {
       case 'history':
         return historyPanel();
       case 'tips':
@@ -1433,8 +1449,11 @@
     if (model.state === 'loading') {
       html = skeleton();
     } else if (model.state === 'ok' && model.quota) {
-      html = `${header()}${staleBanner()}${tabsBar()}
-        <div class="panel panel-${ui.tab}" id="panel" role="tabpanel" aria-labelledby="tab-${ui.tab}" tabindex="0">${panel()}</div>`;
+      // All panels exist; only the active one is filled. Others fill lazily when shown.
+      html = `${header()}${staleBanner()}${tabsBar()}<div class="panels">${TABS.map(
+        (id) =>
+          `<div class="panel panel-${id}" id="panel-${id}" role="tabpanel" aria-labelledby="tab-${id}" tabindex="0"${id === ui.tab ? '' : ' hidden'}></div>`,
+      ).join('')}</div>`;
     } else {
       html = `<div class="state-wrap">${emptyState(model.state === 'ok' ? 'error' : model.state)}</div>`;
     }
@@ -1443,15 +1462,14 @@
     app.classList.toggle('intro', intro);
     app.setAttribute('aria-busy', String(model.state === 'loading'));
     app.innerHTML = html;
+    rev++;
     applyAccent();
-    applyGeometry();
-    drawChart();
-    observeChart();
-    if (model.state === 'ok') {
-      if (introPending) {
-        introPending = false;
-        setTimeout(() => app.classList.remove('intro'), 1400);
-      }
+    fillPanel(ui.tab);
+    applyGeometry(app);
+    if (model.state === 'ok' && introPending) {
+      introPending = false;
+      persist();
+      setTimeout(() => app.classList.remove('intro'), 1400);
     }
 
     if (key) {
@@ -1473,24 +1491,39 @@
     window.scrollTo(0, scrollY);
   }
 
+  /** Renders a panel's content if it is out of date. */
+  function fillPanel(id) {
+    const el = document.getElementById(`panel-${id}`);
+    if (!el || panelRev[id] === rev) {
+      return;
+    }
+    el.innerHTML = panel(id);
+    panelRev[id] = rev;
+    applyGeometry(el);
+    if (id === 'overview') {
+      drawChart();
+      observeChart();
+    }
+  }
+
   function reducedMotion() {
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   /** CSP forbids inline style attributes; set geometry through the CSSOM instead. */
-  function applyGeometry() {
-    app.querySelectorAll('[data-w]').forEach((el) => {
+  function applyGeometry(root) {
+    root.querySelectorAll('[data-w]').forEach((el) => {
       /** @type {HTMLElement} */ (el).style.width = `${clamp(Number(el.getAttribute('data-w')) || 0, 0, 100)}%`;
     });
-    app.querySelectorAll('.g-fill').forEach((el) => {
+    root.querySelectorAll('.g-fill').forEach((el) => {
       const e = /** @type {SVGElement} */ (/** @type {unknown} */ (el));
       e.style.setProperty('--f', el.getAttribute('data-f'));
       e.style.setProperty('--d', `${Number(el.getAttribute('data-seg')) * 140}ms`);
     });
-    app.querySelectorAll('[data-bg]').forEach((el) => {
+    root.querySelectorAll('[data-bg]').forEach((el) => {
       /** @type {HTMLElement} */ (el).style.background = el.getAttribute('data-bg') || '';
     });
-    app.querySelectorAll('[data-fg]').forEach((el) => {
+    root.querySelectorAll('[data-fg]').forEach((el) => {
       /** @type {HTMLElement} */ (el).style.color = el.getAttribute('data-fg') || '';
     });
   }
@@ -1504,7 +1537,8 @@
       return;
     }
     chartObserver = new ResizeObserver(() => {
-      if (Math.abs(Math.floor(host.clientWidth) - chartWidth) >= 2) {
+      // Hidden (other tab): keep the drawing; it is redrawn when shown at a new width.
+      if (host.clientWidth > 0 && Math.abs(Math.floor(host.clientWidth) - chartWidth) >= 2) {
         drawChart();
       }
     });
@@ -1634,12 +1668,25 @@
       return;
     }
     const changed = id !== ui.tab;
-    ui.tab = id;
-    addingThreshold = false;
-    persist();
     if (changed) {
-      render();
-      window.scrollTo(0, 0);
+      // Switch without re-rendering: toggle the panels, fill the target only if stale.
+      ui.scroll[ui.tab] = window.scrollY;
+      if (addingThreshold) {
+        addingThreshold = false;
+        panelRev.settings = -1;
+      }
+      ui.tab = id;
+      app.querySelectorAll('[role="tab"]').forEach((b) => {
+        const on = b.getAttribute('data-tab') === id;
+        b.setAttribute('aria-selected', String(on));
+        b.setAttribute('tabindex', on ? '0' : '-1');
+      });
+      app.querySelectorAll('[role="tabpanel"]').forEach((p) => {
+        /** @type {HTMLElement} */ (p).hidden = p.id !== `panel-${id}`;
+      });
+      fillPanel(id);
+      window.scrollTo(0, ui.scroll[id] || 0);
+      persist();
     }
     if (focus) {
       const el = /** @type {HTMLElement | null} */ (app.querySelector(`[data-tab="${id}"]`));
@@ -1753,6 +1800,9 @@
     const msg = ev.data;
     if (msg && msg.type === 'model' && msg.model) {
       const finished = (refreshPending || (model && model.refreshing)) && !msg.model.refreshing;
+      const json = JSON.stringify(msg.model);
+      const same = json === lastJson;
+      lastJson = json;
       model = msg.model;
       if (msg.model.refreshing) {
         refreshPending = false; // the extension took over showing progress
@@ -1762,8 +1812,12 @@
         refreshedFlashUntil = Date.now() + 2500;
         setTimeout(render, 2600);
       }
+      if (same && !finished) {
+        return; // nothing changed: no re-render, no flicker
+      }
       nfCache.clear();
       render();
+      persist();
     }
   });
 
@@ -1775,5 +1829,19 @@
     }
   }, 30000);
 
+  if (model === null && saved.model) {
+    // Re-created webview: show the last model right away, then apply the fresh one.
+    model = saved.model;
+    lastJson = JSON.stringify(model);
+    try {
+      render();
+      window.scrollTo(0, ui.scroll[ui.tab] || 0);
+    } catch {
+      // A cached model from an older version: wait for the fresh one.
+      model = null;
+      lastJson = '';
+      app.innerHTML = '';
+    }
+  }
   post({ type: 'ready' });
 })();

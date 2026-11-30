@@ -90,7 +90,14 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
 
     this.disposables.push(
       view.webview.onDidReceiveMessage((msg: WebviewMessage) => this.onMessage(msg)),
-      // The webview is not retained while hidden; it re-sends 'ready' when shown.
+      // The webview is retained while hidden (retainContextWhenHidden), but some
+      // updates are skipped then: catch up when it is shown again. The webview
+      // ignores identical models, so this costs no re-render.
+      view.onDidChangeVisibility(() => {
+        if (view.visible) {
+          this.update(this.handlers.getModel());
+        }
+      }),
       view.onDidDispose(() => {
         if (this.view === view) {
           this.view = undefined;
