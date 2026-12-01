@@ -159,7 +159,9 @@ test('webview: work-day chips reflect and post the setting; last day cannot be r
     els.map((e) => [e.getAttribute('data-k'), e.getAttribute('data-set'), e.getAttribute('aria-checked')]),
   )) {
     await v.p.click(`[data-k="${k}"]`);
-    assert.deepEqual(await v.posted(), [{ type: 'setSetting', key, value: on !== 'true' }], String(k));
+    // The holidays switch stores a region code instead of a boolean.
+    const value = key === 'holidays' ? (on !== 'true' ? 'AT' : 'none') : on !== 'true';
+    assert.deepEqual(await v.posted(), [{ type: 'setSetting', key, value }], String(k));
   }
   assert.deepEqual(v.errors, []);
 });

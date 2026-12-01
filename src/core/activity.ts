@@ -1,11 +1,8 @@
 /**
- * Pure bookkeeping for "what did I work on and how long did it take".
- *
- * Model: per repo+branch there is an *open* unit that collects active editor
- * time and allowance usage. A unit ends with the user's own commit (on any
- * branch, including main/master) or, for manually started tasks, when the
- * task is finished. Finished units are stored; for display, units with the
- * same ticket id are grouped into one item.
+ * Pure bookkeeping for "what did I work on and how long did it take",
+ * WakaTime-style: simple buckets per (repo, branch, local day) with active
+ * editor time and allowance used, plus the latest commit subjects per
+ * branch. No tickets, no manual tasks, no work units.
  */
 
 export interface ActivityKey {
@@ -15,53 +12,36 @@ export interface ActivityKey {
   branch?: string;
 }
 
-/** A finished piece of work. */
-export interface WorkUnit {
-  id: string;
-  kind: 'commit' | 'manual' | 'legacy';
+/** Time and usage on one repo + branch on one local day. */
+export interface Bucket {
   repo: string;
   branch?: string;
-  /** Commit message (truncated), manual task name, or the old last-commit detail. */
-  message?: string;
-  /** Commit hash ('commit' units). */
-  hash?: string;
-  /** Local date (YYYY-MM-DD) of old per-day items ('legacy' units). */
-  day?: string;
-  start: number;
-  end: number;
+  /** Local date YYYY-MM-DD. */
+  day: string;
   activeMs: number;
   used: number;
-  commits: number;
+  /** Epoch ms of the last activity. */
+  lastActive: number;
 }
 
-/** Work not yet committed (one per repo+branch). */
-export interface OpenUnit {
+export interface CommitNote {
+  hash: string;
+  subject: string;
+  /** Epoch ms (commit date if known, else when it was seen). */
+  t: number;
+}
+
+/** Latest commit subjects of a branch (newest first, max MAX_COMMITS). */
+export interface BranchCommits {
   repo: string;
   branch?: string;
-  start: number;
-  /** Last activity. */
-  end: number;
-  activeMs: number;
-  used: number;
-}
-
-/** A manually started task: while it runs, all time and usage go to it. */
-export interface ManualTask {
-  name: string;
-  repo?: string;
-  branch?: string;
-  start: number;
-  end: number;
-  activeMs: number;
-  used: number;
+  commits: CommitNote[];
 }
 
 export interface ActivityState {
-  version: 2;
-  /** Finished units, newest first. */
-  units: WorkUnit[];
-  open: OpenUnit[];
-  manual?: ManualTask;
+  version: 3;
+  buckets: Bucket[];
+  commits: BranchCommits[];
   /** Last seen HEAD commit per repository root, to detect new commits across restarts. */
   heads: Record<string, string>;
 }
@@ -69,34 +49,31 @@ export interface ActivityState {
 export interface CommitInfo {
   hash: string;
   message: string;
-  parents: string[];
+  parents?: string[];
   authorEmail?: string;
   /** Epoch ms (commit date, else author date). */
   time?: number;
 }
 
-export const MAX_UNITS = 300;
-export const MAX_OPEN = 30;
-/** Max length of a stored commit message. */
-const MAX_MESSAGE = 300;
+/** Stored history is limited to this many days. */
+export const KEEP_DAYS = 120;
+export const MAX_BUCKETS = 3000;
+export const MAX_BRANCHES = 200;
+/** Commit subjects kept per branch. */
+export const MAX_COMMITS = 3;
 /** No editor activity for this long counts as a pause. */
 export const IDLE_MS = 5 * 60 * 1000;
-/** Usage is only attributed if there was editor activity this recently. */
-export const USAGE_WINDOW_MS = 4 * IDLE_MS;
-/** A commit older than this when we first see it was not just made here (e.g. pulled). */
+/** Usage is only attributed if there was activity this recently. */
+export const USAGE_WINDOW_MS = 20 * 60 * 1000;
+/** A HEAD commit older than this when we first see it was not just made here (e.g. a checkout). */
 export const RECENT_COMMIT_MS = 60 * 60 * 1000;
-/** How many commits to walk back when HEAD moved by more than one commit. */
-export const MAX_CHAIN = 10;
+/** Default branches: grouped per day instead of per week. */
+export const DEFAULT_BRANCHES: readonly string[] = ['main', 'master', 'develop', 'trunk', 'HEAD'];
 
-/**
- * Default ticket pattern: Azure Boards (AB#123), Jira-style keys (PROJ-123,
- * not UTF-8/SHA-256/ISO-8601/RFC-…/CVE-…/HTTP-…) and GitHub issues (#123).
- */
-export const DEFAULT_TICKET_PATTERN =
-  '\\bAB#\\d+\\b|\\b(?!(?:UTF|SHA|ISO|RFC|CVE|HTTP)-)[A-Z][A-Z0-9]+-\\d+\\b|(?<![\\w#&])#\\d+\\b';
+const DAY = 24 * 60 * 60 * 1000;
 
 export function emptyState(): ActivityState {
-  return { version: 2, units: [], open: [], heads: {} };
+  return { version: 3, buckets: [], commits: [], heads: {} };
 }
 
 export function localDate(t: number): string {
@@ -104,7 +81,21 @@ export function localDate(t: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// ------------------------------------------------------------------ idle handling
+/** Local date `n` days before the local day of t. */
+function daysBefore(t: number, n: number): string {
+  const d = new Date(t);
+  return localDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n, 12).getTime());
+}
+
+export function subject(message: string | undefined): string {
+  return (message ?? '').split('\n')[0].trim().slice(0, 120);
+}
+
+export function isDefaultBranch(branch: string | undefined): boolean {
+  return branch === undefined || DEFAULT_BRANCHES.includes(branch);
+}
+
+// ------------------------------------------------------------------ heartbeat rules
 
 /** A tick counts as active time: window focused and editor activity within IDLE_MS. */
 export function countsAsActive(now: number, lastSignal: number, focused: boolean): boolean {
@@ -116,187 +107,89 @@ export function attributesUsage(now: number, lastSignal: number): boolean {
   return now - lastSignal <= USAGE_WINDOW_MS;
 }
 
-// ------------------------------------------------------------------ tickets
+// ------------------------------------------------------------------ recording
 
-/** Compiles the ticket pattern; falls back to the default if it is empty or invalid. */
-export function compileTicketPattern(pattern: string | undefined): RegExp {
-  if (pattern && pattern.trim()) {
-    try {
-      const re = new RegExp(pattern, 'g');
-      if (!re.test('')) {
-        return new RegExp(pattern, 'g');
-      }
-    } catch {
-      // fall through
-    }
-  }
-  return new RegExp(DEFAULT_TICKET_PATTERN, 'g');
+const sameKey = (a: { repo: string; branch?: string }, b: ActivityKey) => a.repo === b.repo && (a.branch ?? '') === (b.branch ?? '');
+
+/** Drops buckets older than KEEP_DAYS and caps the number of buckets and branches. */
+export function prune(s: ActivityState, now: number): ActivityState {
+  const oldest = daysBefore(now, KEEP_DAYS - 1);
+  const minT = now - KEEP_DAYS * DAY;
+  const buckets = s.buckets
+    .filter((b) => b.day >= oldest)
+    .sort((a, b) => b.lastActive - a.lastActive)
+    .slice(0, MAX_BUCKETS);
+  const commits = s.commits
+    .map((c) => ({ ...c, commits: c.commits.filter((x) => x.t >= minT) }))
+    .filter((c) => c.commits.length > 0)
+    .sort((a, b) => b.commits[0].t - a.commits[0].t)
+    .slice(0, MAX_BRANCHES);
+  return { ...s, buckets, commits };
 }
 
-/** Ticket ids in a text, in order of appearance, without duplicates. Uses capture group 1 if the pattern has one. */
-export function extractTickets(text: string | undefined, re: RegExp): string[] {
-  if (!text) {
-    return [];
-  }
-  const out: string[] = [];
-  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
-  for (const m of text.matchAll(g)) {
-    const id = (m[1] ?? m[0]).trim();
-    if (id && !out.includes(id)) {
-      out.push(id);
+/** Adds to the bucket of key on the local day of now (created if missing). */
+function addTo(state: ActivityState, key: ActivityKey, now: number, activeMs: number, used: number): ActivityState {
+  const day = localDate(now);
+  let found = false;
+  const buckets = state.buckets.map((b) => {
+    if (b.day !== day || !sameKey(b, key)) {
+      return b;
     }
+    found = true;
+    return { ...b, activeMs: b.activeMs + activeMs, used: b.used + used, lastActive: Math.max(b.lastActive, now) };
+  });
+  if (!found) {
+    buckets.push({ repo: key.repo, branch: key.branch, day, activeMs, used, lastActive: now });
   }
-  return out;
+  const next = { ...state, buckets };
+  return found ? next : prune(next, now);
 }
 
-/** The ticket of a piece of work: ids in the message come first, then the branch name. */
-export function ticketFor(message: string | undefined, branch: string | undefined, re: RegExp): string | undefined {
-  return extractTickets(message, re)[0] ?? extractTickets(branch, re)[0];
+/** Adds active time to the bucket of key (today). */
+export function addActiveTime(state: ActivityState, key: ActivityKey | undefined, now: number, deltaMs: number): ActivityState {
+  if (!key || !(deltaMs > 0)) {
+    return state;
+  }
+  return addTo(state, key, now, deltaMs, 0);
+}
+
+/** The repo/branch with activity within USAGE_WINDOW_MS before now (most recent first). */
+export function recentKey(state: ActivityState, now: number): ActivityKey | undefined {
+  let best: Bucket | undefined;
+  for (const b of state.buckets) {
+    if (b.lastActive <= now && now - b.lastActive <= USAGE_WINDOW_MS && (!best || b.lastActive > best.lastActive)) {
+      best = b;
+    }
+  }
+  return best && { repo: best.repo, branch: best.branch };
 }
 
 /**
- * Link for a ticket from a template with an {id} placeholder (appended if
- * missing). For #123 and AB#123 only the number is inserted. Only http(s).
+ * Attributes allowance usage (only if positive) to the bucket that was
+ * active within the last USAGE_WINDOW_MS, else to `fallback` (the current
+ * repo/branch, passed only if there was editor activity recently).
  */
-export function ticketLink(template: string | undefined, ticket: string | undefined): string | undefined {
-  const t = template?.trim();
-  if (!t || !ticket || !/^https?:\/\//i.test(t)) {
-    return undefined;
-  }
-  const id = encodeURIComponent(ticket.replace(/^[A-Za-z]*#/, ''));
-  return t.includes('{id}') ? t.split('{id}').join(id) : t + id;
-}
-
-export function subject(message: string | undefined): string {
-  return (message ?? '').split('\n')[0].trim().slice(0, 120);
-}
-
-// ------------------------------------------------------------------ recording
-
-const sameKey = (u: { repo?: string; branch?: string }, key: ActivityKey) => u.repo === key.repo && (u.branch ?? '') === (key.branch ?? '');
-
-function clone(s: ActivityState): ActivityState {
-  return {
-    version: 2,
-    units: s.units,
-    open: s.open.map((o) => ({ ...o })),
-    manual: s.manual ? { ...s.manual } : undefined,
-    heads: { ...s.heads },
-  };
-}
-
-/** Finds or creates the open unit for key (mutates the cloned state). */
-function openFor(s: ActivityState, key: ActivityKey, start: number): OpenUnit {
-  let o = s.open.find((x) => sameKey(x, key));
-  if (!o) {
-    o = { repo: key.repo, branch: key.branch, start, end: start, activeMs: 0, used: 0 };
-    s.open = [o, ...s.open].sort((a, b) => b.end - a.end).slice(0, MAX_OPEN);
-  }
-  return o;
-}
-
-/** Adds active time: to the running manual task, else to the open unit of key. */
-export function addActiveTime(state: ActivityState, key: ActivityKey | undefined, now: number, deltaMs: number): ActivityState {
-  const delta = Math.max(0, deltaMs);
-  const s = clone(state);
-  if (s.manual) {
-    s.manual.activeMs += delta;
-    s.manual.end = now;
-    return s;
-  }
-  if (!key) {
-    return state;
-  }
-  const o = openFor(s, key, now - delta);
-  o.activeMs += delta;
-  o.end = now;
-  return s;
-}
-
-/** Attributes allowance usage (only if positive): to the manual task, else to the open unit of key. */
-export function addUsage(state: ActivityState, key: ActivityKey | undefined, now: number, used: number): ActivityState {
+export function addUsage(state: ActivityState, now: number, used: number, fallback?: ActivityKey): ActivityState {
   if (!(used > 0)) {
     return state;
   }
-  const s = clone(state);
-  if (s.manual) {
-    s.manual.used += used;
-    s.manual.end = now;
-    return s;
-  }
-  if (!key) {
-    return state;
-  }
-  const o = openFor(s, key, now);
-  o.used += used;
-  o.end = now;
-  return s;
+  const key = recentKey(state, now) ?? fallback;
+  return key ? addTo(state, key, now, 0, used) : state;
 }
 
-function pushUnit(s: ActivityState, u: WorkUnit): void {
-  s.units = [u, ...s.units].sort((a, b) => b.end - a.end).slice(0, MAX_UNITS);
-}
-
-/**
- * Closes the open unit of key with a commit (title = commit subject). Without
- * an open unit, a unit without time is recorded (the commit still counts).
- * Ignored if the commit was already recorded.
- */
-export function closeWithCommit(state: ActivityState, key: ActivityKey, commit: CommitInfo, now: number): ActivityState {
-  if (state.units.some((u) => u.hash === commit.hash)) {
+/** Remembers a commit subject for the branch (newest first, max MAX_COMMITS, no duplicates). */
+export function noteCommit(state: ActivityState, key: ActivityKey, commit: CommitInfo, now: number): ActivityState {
+  const s = subject(commit.message);
+  if (!s) {
     return state;
   }
-  const s = clone(state);
-  const o = s.open.find((x) => sameKey(x, key));
-  s.open = s.open.filter((x) => x !== o);
-  const end = commit.time ?? now;
-  pushUnit(s, {
-    id: `commit:${commit.hash}`,
-    kind: 'commit',
-    repo: key.repo,
-    branch: key.branch,
-    message: commit.message.trim().slice(0, MAX_MESSAGE),
-    hash: commit.hash,
-    start: Math.min(o?.start ?? end, end),
-    end,
-    activeMs: o?.activeMs ?? 0,
-    used: o?.used ?? 0,
-    commits: 1,
-  });
-  return s;
-}
-
-/** Starts a manual task (finishing a running one first). */
-export function startManual(state: ActivityState, name: string, key: ActivityKey | undefined, now: number): ActivityState {
-  const n = name.trim().slice(0, 200);
-  if (!n) {
+  const entry = state.commits.find((c) => sameKey(c, key));
+  if (entry?.commits.some((c) => c.hash === commit.hash)) {
     return state;
   }
-  const s = finishManual(state, now);
-  return { ...s, manual: { name: n, repo: key?.repo, branch: key?.branch, start: now, end: now, activeMs: 0, used: 0 } };
-}
-
-/** Finishes the running manual task, recording it as a 'manual' unit. */
-export function finishManual(state: ActivityState, now: number): ActivityState {
-  const m = state.manual;
-  if (!m) {
-    return state;
-  }
-  const s = clone(state);
-  s.manual = undefined;
-  pushUnit(s, {
-    id: `manual:${m.start}`,
-    kind: 'manual',
-    repo: m.repo ?? '',
-    branch: m.branch,
-    message: m.name,
-    start: m.start,
-    end: Math.max(now, m.start),
-    activeMs: m.activeMs,
-    used: m.used,
-    commits: 0,
-  });
-  return s;
+  const note: CommitNote = { hash: commit.hash, subject: s, t: commit.time ?? now };
+  const updated: BranchCommits = { repo: key.repo, branch: key.branch, commits: [note, ...(entry?.commits ?? [])].slice(0, MAX_COMMITS) };
+  return prune({ ...state, commits: [updated, ...state.commits.filter((c) => c !== entry)] }, now);
 }
 
 /** Remembers the HEAD commit of a repository root. */
@@ -304,249 +197,238 @@ export function setHead(state: ActivityState, root: string, hash: string): Activ
   return state.heads[root] === hash ? state : { ...state, heads: { ...state.heads, [root]: hash } };
 }
 
-// ------------------------------------------------------------------ commit detection
-
 const sameEmail = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * True if `c` is a commit the user just made on top of `prevHead`: a
- * single-parent commit whose parent is the previous HEAD, authored with the
- * repository's user.email and not older than RECENT_COMMIT_MS. Checkouts,
- * pulls of others' commits, rebases, amends and merges don't qualify.
+ * True if a new HEAD commit is worth noting as "latest commit" of the branch:
+ * recent (not an old commit reached by a checkout) and, if the user's email
+ * is known, authored by the user (not a colleague's pulled commit).
  */
-export function isOwnCommit(c: CommitInfo, prevHead: string | undefined, userEmail: string | undefined, now: number): boolean {
-  return (
-    !!prevHead &&
-    c.hash !== prevHead &&
-    c.parents.length === 1 &&
-    c.parents[0] === prevHead &&
-    sameEmail(c.authorEmail, userEmail) &&
-    (c.time === undefined || now - c.time <= RECENT_COMMIT_MS)
-  );
-}
-
-/**
- * The commits the user made since `prevHead`, oldest first. Walks back from
- * the new HEAD (up to MAX_CHAIN commits) while each commit is an own,
- * recent, single-parent commit; returns [] unless that chain reaches
- * `prevHead` (so a checkout/pull/rebase never counts).
- */
-export async function newOwnCommits(
-  prevHead: string | undefined,
-  head: string,
-  getCommit: (hash: string) => Promise<CommitInfo | undefined>,
-  userEmail: string | undefined,
-  now: number,
-): Promise<CommitInfo[]> {
-  if (!prevHead || head === prevHead || !userEmail) {
-    return [];
+export function isNoteworthyCommit(c: CommitInfo, userEmail: string | undefined, now: number): boolean {
+  if (c.time !== undefined && now - c.time > RECENT_COMMIT_MS) {
+    return false;
   }
-  const chain: CommitInfo[] = [];
-  let hash = head;
-  for (let i = 0; i < MAX_CHAIN; i++) {
-    let c: CommitInfo | undefined;
-    try {
-      c = await getCommit(hash);
-    } catch {
-      return [];
-    }
-    if (!c || !isOwnCommit(c, c.parents[0], userEmail, now)) {
-      return [];
-    }
-    chain.push(c);
-    if (c.parents[0] === prevHead) {
-      return chain.reverse();
-    }
-    hash = c.parents[0];
-  }
-  return [];
+  return !userEmail || !c.authorEmail || sameEmail(c.authorEmail, userEmail);
 }
 
 // ------------------------------------------------------------------ migration
 
-/** Reads stored data: the current format, or the old per-branch/per-day items (→ 'legacy'). */
-export function migrate(raw: unknown): ActivityState {
+const num = (v: unknown) => Math.max(0, Number(v) || 0);
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+/**
+ * Reads stored data: the current format, the v2 work units (finished, open,
+ * manual task) or the v1 per-branch/per-day items. Older data is turned into
+ * buckets by the day it ended (best effort). Never throws.
+ */
+export function migrate(raw: unknown, now: number = Date.now()): ActivityState {
+  try {
+    return prune(migrateUnsafe(raw), now);
+  } catch {
+    return emptyState();
+  }
+}
+
+function migrateUnsafe(raw: unknown): ActivityState {
+  let s = emptyState();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const add = (i: any, day?: string) => {
+    if (!i || typeof i !== 'object') {
+      return;
+    }
+    const end = Number(i.end ?? i.lastActive);
+    if (!Number.isFinite(end)) {
+      return;
+    }
+    const d = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : localDate(end);
+    const repo = str(i.repo) ?? '';
+    const branch = str(i.branch);
+    const activeMs = num(i.activeMs);
+    const used = num(i.used);
+    const existing = s.buckets.find((b) => b.day === d && sameKey(b, { repo, branch }));
+    if (existing) {
+      existing.activeMs += activeMs;
+      existing.used += used;
+      existing.lastActive = Math.max(existing.lastActive, end);
+    } else if (activeMs > 0 || used > 0) {
+      s.buckets.push({ repo, branch, day: d, activeMs, used, lastActive: end });
+    }
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const note = (i: any, hash: string | undefined, message: string | undefined) => {
+    const end = Number(i?.end);
+    if (message && Number.isFinite(end)) {
+      s = noteCommitUnpruned(s, { repo: str(i.repo) ?? '', branch: str(i.branch) }, { hash: hash ?? `legacy:${end}`, message, time: end });
+    }
+  };
   if (Array.isArray(raw)) {
-    const units: WorkUnit[] = raw
-      .filter((i) => i && typeof i === 'object' && typeof i.start === 'number' && typeof i.end === 'number')
-      .map((i) => ({
-        id: `legacy:${String(i.id ?? `${i.repo}::${i.branch ?? ''}::${i.start}`)}`,
-        kind: 'legacy' as const,
-        repo: String(i.repo ?? ''),
-        branch: typeof i.branch === 'string' ? i.branch : undefined,
-        message: typeof i.detail === 'string' ? i.detail : undefined,
-        day: typeof i.day === 'string' ? i.day : undefined,
-        start: i.start,
-        end: i.end,
-        activeMs: Math.max(0, Number(i.activeMs) || 0),
-        used: Math.max(0, Number(i.used) || 0),
-        commits: 0,
-      }));
-    return { ...emptyState(), units: units.sort((a, b) => b.end - a.end).slice(0, MAX_UNITS) };
+    // v1: per-branch (and per-day for main) items with the last commit as detail.
+    for (const i of [...raw].sort((a, b) => Number(a?.end) - Number(b?.end))) {
+      add(i, str(i?.day));
+      note(i, undefined, str(i?.detail));
+    }
+    return s;
   }
-  if (raw && typeof raw === 'object' && (raw as ActivityState).version === 2) {
-    const r = raw as Partial<ActivityState>;
-    return {
-      version: 2,
-      units: Array.isArray(r.units) ? r.units.slice(0, MAX_UNITS) : [],
-      open: Array.isArray(r.open) ? r.open.slice(0, MAX_OPEN) : [],
-      manual: r.manual && typeof r.manual.name === 'string' ? r.manual : undefined,
-      heads: r.heads && typeof r.heads === 'object' ? { ...r.heads } : {},
-    };
+  if (!raw || typeof raw !== 'object') {
+    return s;
   }
-  return emptyState();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const r = raw as any;
+  if (r.version === 3) {
+    const buckets: Bucket[] = (Array.isArray(r.buckets) ? r.buckets : [])
+      .filter((b: Bucket) => b && typeof b.day === 'string' && Number.isFinite(b.lastActive))
+      .map((b: Bucket) => ({ repo: str(b.repo) ?? '', branch: str(b.branch), day: b.day, activeMs: num(b.activeMs), used: num(b.used), lastActive: b.lastActive }));
+    const commits: BranchCommits[] = (Array.isArray(r.commits) ? r.commits : [])
+      .filter((c: BranchCommits) => c && Array.isArray(c.commits))
+      .map((c: BranchCommits) => ({
+        repo: str(c.repo) ?? '',
+        branch: str(c.branch),
+        commits: c.commits
+          .filter((x) => x && typeof x.subject === 'string' && Number.isFinite(x.t))
+          .map((x) => ({ hash: String(x.hash ?? ''), subject: x.subject, t: x.t }))
+          .slice(0, MAX_COMMITS),
+      }))
+      .filter((c: BranchCommits) => c.commits.length > 0);
+    return { version: 3, buckets, commits, heads: heads(r.heads) };
+  }
+  if (r.version === 2) {
+    const units = Array.isArray(r.units) ? [...r.units].sort((a, b) => Number(a?.end) - Number(b?.end)) : [];
+    for (const u of units) {
+      add(u, str(u?.day));
+      if (u?.kind === 'commit' || (u?.kind === 'legacy' && u?.message)) {
+        note(u, str(u.hash), str(u.message));
+      }
+    }
+    for (const o of Array.isArray(r.open) ? r.open : []) {
+      add(o);
+    }
+    if (r.manual) {
+      add(r.manual);
+    }
+    s.heads = heads(r.heads);
+  }
+  return s;
+}
+
+function heads(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (v && typeof v === 'object') {
+    for (const [k, h] of Object.entries(v)) {
+      if (typeof h === 'string') {
+        out[k] = h;
+      }
+    }
+  }
+  return out;
+}
+
+/** noteCommit without pruning (for migration of old data; pruned at the end). */
+function noteCommitUnpruned(state: ActivityState, key: ActivityKey, commit: CommitInfo): ActivityState {
+  const s = subject(commit.message);
+  const entry = state.commits.find((c) => sameKey(c, key));
+  if (!s || entry?.commits.some((c) => c.hash === commit.hash || c.subject === s)) {
+    return state;
+  }
+  const note: CommitNote = { hash: commit.hash, subject: s, t: commit.time ?? 0 };
+  const updated: BranchCommits = { repo: key.repo, branch: key.branch, commits: [note, ...(entry?.commits ?? [])].slice(0, MAX_COMMITS) };
+  return { ...state, commits: [updated, ...state.commits.filter((c) => c !== entry)] };
 }
 
 // ------------------------------------------------------------------ display
 
-export interface ActivityItemView {
-  id: string;
-  title: string;
-  ticket?: string;
-  ticketUrl?: string;
-  details: string[];
-  kind: 'ticket' | 'commit' | 'manual' | 'legacy';
-  repo: string;
-  branch?: string;
-  start: number;
-  end: number;
+export interface DayTotals {
+  date: string;
   activeMinutes: number;
   used: number;
-  commits: number;
 }
 
-export interface DisplayOptions {
-  ticketPattern: RegExp;
-  ticketUrl?: string;
-  /** Title of a legacy item (default: branch or repo, plus the day for per-day items). */
-  legacyTitle?: (u: WorkUnit) => string;
-  /** Max number of items (default 50). */
-  limit?: number;
+export interface WeekItem {
+  id: string;
+  repo: string;
+  /** Branch, or "main · Mon" style label for default branches (grouped per day). */
+  label: string;
+  branch?: string;
+  activeMinutes: number;
+  used: number;
+  /** 0..1 of the week's total active time. */
+  share: number;
+  /** Only days with activity, oldest first. */
+  days: DayTotals[];
+  /** Latest commit subjects (max 3), newest first. */
+  lastCommits: string[];
+  lastActive: number;
+}
+
+export interface ActivityView {
+  today: { activeMinutes: number; used: number };
+  /** Last 7 local days, oldest first, incl. today. */
+  days: DayTotals[];
+  /** Last 7 days by repo/branch, sorted by active time. */
+  week: WeekItem[];
 }
 
 const minutes = (ms: number) => Math.round(ms / 60_000);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/** Short weekday of a local date (default: English). */
+function defaultWeekday(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y, m - 1, d, 12).toLocaleDateString('en', { weekday: 'short' });
+}
+
 /**
- * Finished work for the dashboard, newest first: units with the same ticket
- * form one 'ticket' item (summed, details = newest subjects, max 5); units
- * without a ticket stay individual ('commit' / 'manual'); old items stay 'legacy'.
- * GitHub-style #123 tickets are grouped per repository.
+ * The activity view for the dashboard: today, the last 7 local days and the
+ * week's work by repo → branch. Feature branches are summed over the week;
+ * default branches (main, master, develop, trunk, detached HEAD, no git) are
+ * listed per day with a "main · Mon" label.
  */
-export function buildItems(units: WorkUnit[], o: DisplayOptions): ActivityItemView[] {
-  const groups = new Map<string, { ticket: string; units: WorkUnit[] }>();
-  /** Items in order of their newest unit; a string is a ticket group key. */
-  const order: (ActivityItemView | string)[] = [];
-  const label = (u: WorkUnit) => (u.kind === 'manual' ? (u.message ?? '') : subject(u.message));
-  for (const u of [...units].sort((a, b) => b.end - a.end)) {
-    if (u.kind === 'legacy') {
-      const title = o.legacyTitle ? o.legacyTitle(u) : u.day ? `${u.branch ?? u.repo} · ${u.day}` : (u.branch ?? u.repo);
-      order.push(view(u.id, 'legacy', title, u.message ? [u.message] : [], [u], o));
-      continue;
-    }
-    const ticket = ticketFor(u.message, u.branch, o.ticketPattern);
-    if (!ticket) {
-      const s = label(u);
-      order.push(view(u.id, u.kind, s, s ? [s] : [], [u], o));
-      continue;
-    }
-    const gk = (ticket.startsWith('#') ? `${u.repo}${ticket}` : ticket).toUpperCase();
-    const g = groups.get(gk);
-    if (g) {
-      g.units.push(u);
-    } else {
-      groups.set(gk, { ticket, units: [u] });
-      order.push(gk);
-    }
-  }
-  return order.slice(0, o.limit ?? 50).map((entry) => {
-    if (typeof entry !== 'string') {
-      return entry;
-    }
-    const g = groups.get(entry)!;
-    const details: string[] = [];
-    for (const u of g.units) {
-      const s = label(u);
-      if (s && !details.includes(s) && details.length < 5) {
-        details.push(s);
-      }
-    }
-    const kind = g.units.every((u) => u.kind === 'manual') ? 'manual' : 'ticket';
-    return view(`ticket:${entry}`, kind, g.ticket, details, g.units, o, g.ticket);
+export function buildActivity(state: ActivityState, now: number, weekday: (date: string) => string = defaultWeekday): ActivityView {
+  const dates = Array.from({ length: 7 }, (_, i) => daysBefore(now, 6 - i));
+  const inWeek = new Set(dates);
+  const week = state.buckets.filter((b) => inWeek.has(b.day) && (b.activeMs > 0 || b.used > 0));
+  const days = dates.map((date) => {
+    const bs = week.filter((b) => b.day === date);
+    return { date, activeMinutes: minutes(bs.reduce((a, b) => a + b.activeMs, 0)), used: round1(bs.reduce((a, b) => a + b.used, 0)) };
   });
-}
+  const totalMs = week.reduce((a, b) => a + b.activeMs, 0);
 
-/** One display item from units (newest first); sums time, usage and commits. */
-function view(
-  id: string,
-  kind: ActivityItemView['kind'],
-  title: string,
-  details: string[],
-  us: WorkUnit[],
-  o: DisplayOptions,
-  ticket?: string,
-): ActivityItemView {
-  return {
-    id,
-    title,
-    ticket,
-    ticketUrl: ticketLink(o.ticketUrl, ticket),
-    details,
-    kind,
-    repo: us[0].repo,
-    branch: us[0].branch,
-    start: Math.min(...us.map((u) => u.start)),
-    end: Math.max(...us.map((u) => u.end)),
-    activeMinutes: minutes(us.reduce((a, u) => a + u.activeMs, 0)),
-    used: round1(us.reduce((a, u) => a + u.used, 0)),
-    commits: us.reduce((a, u) => a + u.commits, 0),
-  };
-}
-
-export interface CurrentView {
-  /** undefined → the caller shows "Uncommitted work on <branch>". */
-  title?: string;
-  ticket?: string;
-  ticketUrl?: string;
-  manual: boolean;
-  repo?: string;
-  branch?: string;
-  startedAt: number;
-  activeMinutes: number;
-  used: number;
-}
-
-/** The unit currently worked on: the manual task, else the open unit of key. */
-export function currentWork(state: ActivityState, key: ActivityKey | undefined, o: DisplayOptions): CurrentView | undefined {
-  const m = state.manual;
-  if (m) {
-    const ticket = ticketFor(m.name, undefined, o.ticketPattern);
-    return {
-      title: m.name,
-      ticket,
-      ticketUrl: ticketLink(o.ticketUrl, ticket),
-      manual: true,
-      repo: m.repo,
-      branch: m.branch,
-      startedAt: m.start,
-      activeMinutes: minutes(m.activeMs),
-      used: round1(m.used),
+  const groups = new Map<string, Bucket[]>();
+  for (const b of week) {
+    const perDay = isDefaultBranch(b.branch);
+    const id = perDay ? `${b.repo}\u0000${b.branch ?? ''}\u0000${b.day}` : `${b.repo}\u0000${b.branch ?? ''}`;
+    groups.set(id, [...(groups.get(id) ?? []), b]);
+  }
+  const items = [...groups.entries()].map(([id, bs]) => {
+    const first = bs[0];
+    const perDay = isDefaultBranch(first.branch);
+    const activeMs = bs.reduce((a, b) => a + b.activeMs, 0);
+    const commits = state.commits.find((c) => sameKey(c, first))?.commits ?? [];
+    const byDay = [...new Set(bs.map((b) => b.day))].sort().map((date) => {
+      const ds = bs.filter((b) => b.day === date);
+      return { date, activeMinutes: minutes(ds.reduce((a, b) => a + b.activeMs, 0)), used: round1(ds.reduce((a, b) => a + b.used, 0)) };
+    });
+    const item: WeekItem = {
+      id: id.split('\u0000').filter((x) => x !== '').join('/'),
+      repo: first.repo,
+      label: perDay ? `${first.branch ?? first.repo} · ${weekday(first.day)}` : (first.branch ?? first.repo),
+      branch: first.branch,
+      activeMinutes: minutes(activeMs),
+      used: round1(bs.reduce((a, b) => a + b.used, 0)),
+      share: totalMs > 0 ? activeMs / totalMs : 0,
+      days: byDay,
+      lastCommits: commits
+        .filter((c) => !perDay || localDate(c.t) === first.day)
+        .map((c) => c.subject)
+        .slice(0, MAX_COMMITS),
+      lastActive: Math.max(...bs.map((b) => b.lastActive)),
     };
-  }
-  const open = key && state.open.find((x) => sameKey(x, key));
-  if (!open) {
-    return undefined;
-  }
-  const ticket = ticketFor(undefined, open.branch, o.ticketPattern);
+    return { item, ms: activeMs };
+  });
+  items.sort((a, b) => b.ms - a.ms || b.item.used - a.item.used || b.item.lastActive - a.item.lastActive);
+  const todayBs = week.filter((b) => b.day === dates[6]);
   return {
-    title: ticket,
-    ticket,
-    ticketUrl: ticketLink(o.ticketUrl, ticket),
-    manual: false,
-    repo: open.repo,
-    branch: open.branch,
-    startedAt: open.start,
-    activeMinutes: minutes(open.activeMs),
-    used: round1(open.used),
+    today: { activeMinutes: minutes(todayBs.reduce((a, b) => a + b.activeMs, 0)), used: round1(todayBs.reduce((a, b) => a + b.used, 0)) },
+    days,
+    week: items.map((x) => x.item),
   };
 }

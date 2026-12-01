@@ -1,4 +1,5 @@
-import { Forecast, ForecastOptions, HistoryPoint, QuotaSnapshot } from './types';
+import { holidayAt, HolidayRegion } from './holidays';
+import { Forecast, ForecastOptions, HistoryPoint, QuotaSnapshot, WorkCalendar } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Window used to compute the recent burn rate (local days, incl. today). */
@@ -31,9 +32,21 @@ export function nextLocalDay(t: number): number {
 /** Monday–Friday (0 = Sunday … 6 = Saturday). */
 export const DEFAULT_WORK_DAYS: readonly number[] = [1, 2, 3, 4, 5];
 
-/** True if the local day of t is a work day. An empty list counts every day. */
-export function isWorkDay(t: number, workDays: readonly number[]): boolean {
-  return workDays.length === 0 || workDays.includes(new Date(t).getDay());
+/**
+ * True if the local day of t is a work day: its weekday is in the work-day
+ * list (an empty list counts every day) and it is not a public holiday.
+ */
+export function isWorkDay(t: number, cal: WorkCalendar): boolean {
+  const c = calendar(cal);
+  if (c.workDays.length > 0 && !c.workDays.includes(new Date(t).getDay())) {
+    return false;
+  }
+  return holidayAt(t, c.holidays) === undefined;
+}
+
+/** A work-day list or calendar as a calendar. */
+export function calendar(cal: WorkCalendar): { readonly workDays: readonly number[]; readonly holidays?: HolidayRegion } {
+  return Array.isArray(cal) ? { workDays: cal as readonly number[] } : (cal as { workDays: readonly number[]; holidays?: HolidayRegion });
 }
 
 /** Cycle start = reset date minus one calendar month (UTC). */
@@ -45,7 +58,7 @@ export function cycleStart(reset: Date): Date {
  * Budget days between [from, to): work time on local work days, in units of
  * 24 h (a full day counts 1, a partial day its fraction).
  */
-export function budgetDays(from: number, to: number, workDays: readonly number[]): number {
+export function budgetDays(from: number, to: number, workDays: WorkCalendar): number {
   if (to <= from) {
     return 0;
   }
@@ -66,7 +79,7 @@ export function budgetDays(from: number, to: number, workDays: readonly number[]
  * exactly at the end of a work day, the result stays on that day (1 ms
  * before midnight) so the displayed date is the work day, not the next day.
  */
-export function addBudgetDays(t: number, n: number, workDays: readonly number[]): Date {
+export function addBudgetDays(t: number, n: number, workDays: WorkCalendar): Date {
   let cursor = t;
   let left = n;
   // Hard cap to avoid infinite loops on bad input.
@@ -96,7 +109,7 @@ function paceEnd(now: number, resetMs: number): number {
 }
 
 /** Budget days from cycle start through the end of today (today counts fully). */
-export function paceDays(cycleStartMs: number, resetMs: number, now: number, workDays: readonly number[]): number {
+export function paceDays(cycleStartMs: number, resetMs: number, now: number, workDays: WorkCalendar): number {
   return budgetDays(cycleStartMs, paceEnd(now, resetMs), workDays);
 }
 
@@ -111,7 +124,7 @@ export function recentBurnRate(
   history: HistoryPoint[],
   now: number,
   cycleStartMs: number,
-  workDays: readonly number[],
+  workDays: WorkCalendar,
   usedNow?: number,
   resetMs: number = Infinity,
 ): number | undefined {
@@ -158,17 +171,17 @@ export function computeForecast(
   const startMs = cycleStart(reset).getTime();
   const resetMs = reset.getTime();
 
-  const totalDays = Math.max(budgetDays(startMs, resetMs, opts.workDays), 1e-6);
-  const elapsedDays = budgetDays(startMs, Math.min(now, resetMs), opts.workDays);
-  const daysLeft = budgetDays(Math.max(now, startMs), resetMs, opts.workDays);
+  const totalDays = Math.max(budgetDays(startMs, resetMs, opts), 1e-6);
+  const elapsedDays = budgetDays(startMs, Math.min(now, resetMs), opts);
+  const daysLeft = budgetDays(Math.max(now, startMs), resetMs, opts);
   const cycleElapsed = Math.min(1, elapsedDays / totalDays);
 
   // Day-granular pace (see paceEnd): budget days through the end of today,
   // completed budget days before today, and budget days after today.
   const todayStart = localDayStart(now);
-  const paceElapsed = paceDays(startMs, resetMs, now, opts.workDays);
-  const completedDays = budgetDays(startMs, Math.min(todayStart, resetMs), opts.workDays);
-  const daysAfterToday = budgetDays(Math.max(paceEnd(now, resetMs), startMs), resetMs, opts.workDays);
+  const paceElapsed = paceDays(startMs, resetMs, now, opts);
+  const completedDays = budgetDays(startMs, Math.min(todayStart, resetMs), opts);
+  const daysAfterToday = budgetDays(Math.max(paceEnd(now, resetMs), startMs), resetMs, opts);
 
   const usedPercent = snap.entitlement > 0 ? (snap.used / snap.entitlement) * 100 : 0;
   const expectedUsed = snap.entitlement * Math.min(1, paceElapsed / totalDays);
@@ -178,7 +191,7 @@ export function computeForecast(
   const dailyBudget = daysLeft > 0 ? spendable / Math.max(daysLeft, 1) : 0;
 
   const average = paceElapsed >= 1 - EPS ? snap.used / paceElapsed : undefined;
-  const burnRate = recentBurnRate(history, now, startMs, opts.workDays, snap.used, resetMs) ?? average ?? 0;
+  const burnRate = recentBurnRate(history, now, startMs, opts, snap.used, resetMs) ?? average ?? 0;
   // Today is already accounted for as a full day in the rate, so only the
   // budget days after today are projected.
   const projectedUsed = snap.used + burnRate * daysAfterToday;
@@ -188,7 +201,7 @@ export function computeForecast(
   // 01:00 local time leaves a one-hour sliver of budget on the last day).
   let exhaustionDate: Date | undefined;
   if (burnRate > 0 && snap.remaining > 0 && snap.remaining / burnRate < daysAfterToday - 0.5) {
-    exhaustionDate = addBudgetDays(now, snap.remaining / burnRate, opts.workDays);
+    exhaustionDate = addBudgetDays(now, snap.remaining / burnRate, opts);
   }
 
   // Warnings about the pace need at least one completed budget day of data.

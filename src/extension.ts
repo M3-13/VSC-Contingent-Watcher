@@ -8,14 +8,15 @@ import { relevantTips, situationsFor } from './core/tips';
 import { Forecast, QuotaSnapshot } from './core/types';
 import { dashboardStrings } from './dashboardStrings';
 import { DashboardViewProvider } from './dashboardView';
-import { fmtDate, surplusMessage, statusLabel, unitLabel } from './format';
+import { surplusMessage, statusLabel, unitLabel } from './format';
 import { maybeNotify } from './notifier';
 import { QuotaService } from './quotaService';
 import { State } from './state';
 import { StatusBar, ViewState } from './statusBar';
 import { ProviderId } from './auth';
 import { ActivityTracker } from './activityTracker';
-import { buildItems, compileTicketPattern, currentWork, DisplayOptions } from './core/activity';
+import { buildActivity } from './core/activity';
+import { HolidayId, holidayRegion } from './core/holidays';
 import { guidedSignIn } from './signIn';
 import { CopilotOptions } from './copilotOptions';
 import { BillingService } from './billingService';
@@ -31,6 +32,8 @@ const WALKTHROUGH = 'contingentWatcher.gettingStarted';
 const SETTING_KEYS: Partial<Record<DashboardSettingKey, string>> = {
   display: 'statusBar.display',
   workDays: 'budget.workDays',
+  holidays: 'budget.holidays',
+  activityPaused: 'activity.paused',
   reserve: 'budget.reserve',
   thresholds: 'warnings.thresholds',
   warningsEnabled: 'warnings.enabled',
@@ -42,7 +45,6 @@ const SETTING_KEYS: Partial<Record<DashboardSettingKey, string>> = {
   statusBarColor: 'statusBar.color',
   surplusHint: 'warnings.surplusHint',
   activityTracking: 'activity.enabled',
-  ticketUrl: 'activity.ticketUrl',
   refreshIntervalMinutes: 'refreshIntervalMinutes',
   alignment: 'statusBar.alignment',
   apiUrl: 'auth.apiUrl',
@@ -73,7 +75,7 @@ class Controller implements vscode.Disposable {
     private readonly log: vscode.LogOutputChannel,
   ) {
     this.service = new QuotaService(log);
-    this.activity = new ActivityTracker(context.globalState, this.cfg.activityTracking);
+    this.activity = new ActivityTracker(context.globalState, this.cfg.activityTracking, this.cfg.activityPaused);
     this.billing = new BillingService(context.secrets, log);
     // Re-render the dashboard when background data changes.
     this.activity.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
@@ -93,7 +95,7 @@ class Controller implements vscode.Disposable {
   }
 
   private get forecastOpts() {
-    return { workDays: this.cfg.workDays, reserve: this.cfg.reserve };
+    return { workDays: this.cfg.workDays, reserve: this.cfg.reserve, holidays: this.cfg.holidays };
   }
 
   private forecast(snap: QuotaSnapshot): Forecast {
@@ -129,7 +131,7 @@ class Controller implements vscode.Disposable {
 
   onConfigChanged(): void {
     this.cfg = readConfig();
-    this.activity.setEnabled(this.cfg.activityTracking);
+    this.activity.setEnabled(this.cfg.activityTracking, this.cfg.activityPaused);
     this.schedule();
     if (this.view.kind === 'ok') {
       this.view = { ...this.view, forecast: this.forecast(this.view.snap) };
@@ -191,7 +193,7 @@ class Controller implements vscode.Disposable {
     switch (res.kind) {
       case 'ok': {
         const prev = this.state.last;
-        await this.state.record(res.snapshot);
+        await this.state.record(res.snapshot, this.forecastOpts);
         if (prev && prev.resetDate === res.snapshot.resetDate && res.snapshot.used > prev.used) {
           await this.activity.recordUsage(res.snapshot.used - prev.used);
         }
@@ -275,7 +277,7 @@ class Controller implements vscode.Disposable {
       settings: {
         display: this.cfg.display,
         workDays: this.cfg.workDays,
-        ticketUrl: this.cfg.ticketUrl,
+        holidays: this.cfg.holidays,
         reserve: this.cfg.reserve,
         thresholds: this.cfg.thresholds,
         warningsEnabled: this.cfg.warningsEnabled,
@@ -303,7 +305,10 @@ class Controller implements vscode.Disposable {
 
     if (data) {
       const { snap, forecast: f } = data;
-      const m = computeMetrics(snap, this.state.history, this.forecastOpts);
+      const m = computeMetrics(snap, this.state.history, this.forecastOpts, Date.now(), this.state.streak);
+      if (m.streakDays > (this.state.streak.best ?? 0)) {
+        void this.state.noteStreak(m.streakDays).catch(() => undefined);
+      }
       model.quota = {
         unitLabel: unitLabel(snap),
         entitlement: snap.entitlement,
@@ -328,7 +333,7 @@ class Controller implements vscode.Disposable {
         projectedUsed: f.projectedUsed,
         exhaustionDate: f.exhaustionDate?.toISOString(),
       };
-      model.metrics = m;
+      model.metrics = { ...m, daily: m.daily.map((d) => (d.holiday ? { ...d, holiday: holidayName(d.holiday) } : { ...d, holiday: undefined })) };
       const unused = this.cfg.surplusHint ? expectedSurplus(snap, f) : undefined;
       if (unused !== undefined) {
         model.surplus = { expectedUnused: unused, message: surplusMessage(snap, unused) };
@@ -391,44 +396,23 @@ class Controller implements vscode.Disposable {
   }
 
   private activitySection(): DashboardModel['activity'] {
-    const { state, key } = this.activity.snapshot();
-    const opts: DisplayOptions = {
-      ticketPattern: compileTicketPattern(this.cfg.ticketPattern),
-      ticketUrl: this.cfg.ticketUrl,
-      // Old per-branch/per-day items keep their old title.
-      legacyTitle: (u) => (u.day ? `${u.branch ?? u.repo} · ${fmtDate(new Date(u.start))}` : (u.branch ?? u.repo)),
+    const locale = vscode.env.language;
+    const weekday = (date: string) => {
+      const [y, m, d] = date.split('-').map(Number);
+      return new Date(y, m - 1, d, 12).toLocaleDateString(locale, { weekday: 'short' });
     };
-    const cur = currentWork(state, key, opts);
     return {
       enabled: this.cfg.activityTracking,
-      current: cur && {
-        ...cur,
-        title: cur.title ?? vscode.l10n.t('Uncommitted work on {0}', cur.branch ?? cur.repo ?? ''),
-      },
-      items: buildItems(state.units, opts),
+      paused: this.cfg.activityPaused,
+      ...buildActivity(this.activity.snapshot(), Date.now(), weekday),
     };
   }
 
-  /** Asks for a task name (or ticket id) and starts it; a running task is finished first. */
-  async startTask(): Promise<void> {
-    const running = this.activity.manualTask;
-    const name = await vscode.window.showInputBox({
-      title: vscode.l10n.t('Start task'),
-      prompt: running
-        ? vscode.l10n.t('"{0}" is still running and will be finished first.', running.name)
-        : vscode.l10n.t('Until you finish it, all active time and allowance usage count for this task.'),
-      placeHolder: vscode.l10n.t('Task name or ticket id, e.g. PROJ-123'),
-      validateInput: (v) => (v.trim() ? undefined : vscode.l10n.t('Please enter a name.')),
-    });
-    if (name?.trim()) {
-      await this.activity.startTask(name);
-    }
-  }
-
-  async finishTask(): Promise<void> {
-    if (!(await this.activity.finishTask())) {
-      void vscode.window.showInformationMessage(vscode.l10n.t('No task is running.'));
-    }
+  /** Pauses or resumes activity tracking (setting contingentWatcher.activity.paused). */
+  async toggleTrackingPause(): Promise<void> {
+    const paused = !this.cfg.activityPaused;
+    await vscode.workspace.getConfiguration(SECTION).update('activity.paused', paused, vscode.ConfigurationTarget.Global);
+    vscode.window.setStatusBarMessage(paused ? vscode.l10n.t('Activity tracking paused') : vscode.l10n.t('Activity tracking resumed'), 3000);
   }
 
   private githubUrl(url: string): string {
@@ -471,10 +455,6 @@ class Controller implements vscode.Disposable {
         const ok = await vscode.window.showWarningMessage(vscode.l10n.t('Clear the recorded activity history?'), { modal: true }, yes);
         return ok === yes ? this.activity.clear() : undefined;
       }
-      case 'startTask':
-        return this.startTask();
-      case 'finishTask':
-        return this.finishTask();
       case 'snoozeCompletions':
         return this.copilot.snooze();
       case 'btw':
@@ -509,9 +489,10 @@ class Controller implements vscode.Disposable {
       v = value === 'left' ? 'left' : 'right';
     } else if (key === 'apiUrl') {
       v = typeof value === 'string' ? value.trim() : '';
-    } else if (key === 'ticketUrl') {
-      // Links only to http(s) pages; anything else clears the template.
-      v = typeof value === 'string' && /^https?:\/\/\S+$/i.test(value.trim()) ? value.trim() : '';
+    } else if (key === 'holidays') {
+      v = holidayRegion(value);
+    } else if (key === 'activityPaused' || key === 'activityTracking') {
+      v = value === true;
     } else if (key === 'workDays') {
       const days = Array.isArray(value) ? [...new Set(value.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b) : [];
       if (days.length === 0) {
@@ -566,8 +547,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('contingentWatcher.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`),
     ),
-    vscode.commands.registerCommand('contingentWatcher.startTask', () => ctl.onDashboardCommand('startTask')),
-    vscode.commands.registerCommand('contingentWatcher.finishTask', () => ctl.onDashboardCommand('finishTask')),
+    vscode.commands.registerCommand('contingentWatcher.toggleTrackingPause', () => ctl.toggleTrackingPause()),
     vscode.commands.registerCommand('contingentWatcher.snooze', async () => {
       await ctl.onDashboardCommand('snooze');
       vscode.window.setStatusBarMessage(vscode.l10n.t('Copilot quota warnings snoozed for 24h'), 3000);
@@ -593,4 +573,36 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {
   // Disposables are cleaned up via context.subscriptions.
+}
+
+/** Translated name of a public holiday. */
+export function holidayName(id: HolidayId): string {
+  switch (id) {
+    case 'newYear':
+      return vscode.l10n.t("New Year's Day");
+    case 'epiphany':
+      return vscode.l10n.t('Epiphany');
+    case 'easterMonday':
+      return vscode.l10n.t('Easter Monday');
+    case 'labourDay':
+      return vscode.l10n.t('Labour Day');
+    case 'ascension':
+      return vscode.l10n.t('Ascension Day');
+    case 'whitMonday':
+      return vscode.l10n.t('Whit Monday');
+    case 'corpusChristi':
+      return vscode.l10n.t('Corpus Christi');
+    case 'assumption':
+      return vscode.l10n.t('Assumption Day');
+    case 'nationalDay':
+      return vscode.l10n.t('National Day');
+    case 'allSaints':
+      return vscode.l10n.t("All Saints' Day");
+    case 'immaculateConception':
+      return vscode.l10n.t('Immaculate Conception');
+    case 'christmas':
+      return vscode.l10n.t('Christmas Day');
+    case 'stStephen':
+      return vscode.l10n.t("St. Stephen's Day");
+  }
 }

@@ -1,4 +1,6 @@
-import { budgetDays, cycleStart, localDayStart, nextLocalDay, paceDays } from './forecast';
+import { budgetDays, calendar, cycleStart, isWorkDay, localDayStart, nextLocalDay, paceDays } from './forecast';
+import { holidayAt, HolidayId } from './holidays';
+import { carriedStreak, StreakHistory, streakTier } from './streak';
 import { ForecastOptions, HistoryPoint, QuotaSnapshot } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -9,8 +11,13 @@ export interface UsageMetrics {
   cycleAverage: number;
   buffer: number;
   bufferDays: number;
+  /** Streak incl. the streak carried over from previous cycles. */
   streakDays: number;
-  daily: { date: string; used: number; offDay: boolean; estimated: boolean; exhausted: boolean }[];
+  /** max(streakDays, best stored streak). */
+  streakBest: number;
+  streakTier: number;
+  /** holiday = id of the public holiday on that day (translated by the caller). */
+  daily: { date: string; used: number; offDay: boolean; estimated: boolean; exhausted: boolean; holiday?: HolidayId }[];
   planPerDay: number;
   demand?: Demand;
 }
@@ -85,15 +92,16 @@ export function computeMetrics(
   history: HistoryPoint[],
   opts: ForecastOptions,
   now: number = Date.now(),
+  streak?: StreakHistory,
 ): UsageMetrics {
   const { start, firstReal, at } = usageCurve(snap, history, now);
   const resetMs = new Date(snap.resetDate).getTime();
 
-  const totalDays = Math.max(budgetDays(start, resetMs, opts.workDays), 1e-6);
-  const elapsedDays = budgetDays(start, Math.min(now, resetMs), opts.workDays);
+  const totalDays = Math.max(budgetDays(start, resetMs, opts), 1e-6);
+  const elapsedDays = budgetDays(start, Math.min(now, resetMs), opts);
   const planPerDay = snap.entitlement / totalDays;
   // Averages are day-granular like the pace: today counts as a full budget day.
-  const paceElapsed = paceDays(start, resetMs, now, opts.workDays);
+  const paceElapsed = paceDays(start, resetMs, now, opts);
 
   const today = Math.max(0, snap.used - at(Math.max(start, localDayStart(now))));
   const last7Days = Math.max(0, snap.used - at(Math.max(start, now - 7 * DAY)));
@@ -107,36 +115,34 @@ export function computeMetrics(
   for (let d = localDayStart(start); d <= now; d = nextLocalDay(d)) {
     const from = Math.max(d, start);
     const to = Math.min(nextLocalDay(d), now);
-    const wd = new Date(d).getDay();
+    const holiday = holidayAt(d, calendar(opts).holidays);
     daily.push({
       date: localIsoDate(d),
       used: Math.max(0, at(to) - at(from)),
-      offDay: opts.workDays.length > 0 && !opts.workDays.includes(wd),
+      offDay: !isWorkDay(d, opts),
       estimated: to <= firstReal,
       // Nothing left to spend from the start of this day on.
       exhausted: snap.entitlement > 0 && at(from) >= snap.entitlement - 1e-6,
+      ...(holiday ? { holiday } : {}),
     });
   }
 
-  // Consecutive finished days (newest first) within the plan, skipping
-  // days off without usage. Estimated days end the streak.
-  let streakDays = 0;
-  for (let i = daily.length - 2; i >= 0; i--) {
-    const day = daily[i];
-    // An empty allowance isn't "staying within budget": it ends the streak.
-    if (day.estimated || day.exhausted) {
-      break;
-    }
-    if (day.offDay && day.used === 0) {
-      continue;
-    }
-    if (day.used > planPerDay + 1e-9) {
-      break;
-    }
-    streakDays++;
-  }
+  const own = cycleStreak(snap, history, opts, now);
+  const streakDays = own.days + (own.reachesStart ? carriedStreak(streak?.previous, start) : 0);
 
-  return { today, last7Days, cycleAverage, buffer, bufferDays, streakDays, daily, planPerDay, demand: estimateDemand() };
+  return {
+    today,
+    last7Days,
+    cycleAverage,
+    buffer,
+    bufferDays,
+    streakDays,
+    streakBest: Math.max(streakDays, streak?.best ?? 0),
+    streakTier: streakTier(streakDays),
+    daily,
+    planPerDay,
+    demand: estimateDemand(),
+  };
 
   function estimateDemand(): Demand | undefined {
     if (snap.unlimited || snap.entitlement <= 0) {
@@ -150,7 +156,7 @@ export function computeMetrics(
     } else if (snap.remaining <= 0) {
       // Capped at the allowance: use the pace until it ran out.
       exhaustedOn = timeReaching(at, start, now, snap.entitlement - 1e-6);
-      const days = exhaustedOn !== undefined ? budgetDays(start, exhaustedOn, opts.workDays) : 0;
+      const days = exhaustedOn !== undefined ? budgetDays(start, exhaustedOn, opts) : 0;
       rate = days >= 0.5 ? snap.entitlement / days : undefined;
     } else {
       rate = paceElapsed >= 1 - 1e-9 ? snap.used / paceElapsed : undefined;
@@ -165,4 +171,57 @@ export function computeMetrics(
       exhaustedOn: exhaustedOn !== undefined ? new Date(exhaustedOn).toISOString() : undefined,
     };
   }
+}
+
+/**
+ * The streak within one cycle: consecutive finished local days (newest
+ * first) at whose END the cumulative usage was within the cumulative plan
+ * (entitlement × elapsed budget days / budget days of the cycle). Saving
+ * early and spending the saved budget later is fine, and so is reaching the
+ * limit exactly at the end of the last budget day. Days off without usage
+ * are skipped. Days before the first recorded data point (estimated) end the
+ * streak, unless nothing had been used by then (known to be within plan).
+ *
+ * A day is finished once it ended (or the cycle ended): pass the reset as
+ * `now` to get the streak at the end of a cycle. reachesStart is true if no
+ * day broke the streak back to the cycle start (it may then continue a
+ * streak from the previous cycle).
+ */
+export function cycleStreak(
+  snap: QuotaSnapshot,
+  history: HistoryPoint[],
+  opts: ForecastOptions,
+  now: number,
+): { days: number; reachesStart: boolean } {
+  const resetMs = new Date(snap.resetDate).getTime();
+  const { start, firstReal, at } = usageCurve(snap, history, Math.min(now, resetMs));
+  const total = Math.max(budgetDays(start, resetMs, opts), 1e-6);
+  const eps = 1e-6 * Math.max(1, snap.entitlement);
+  const ends: number[] = [];
+  for (let d = localDayStart(start); d < resetMs; d = nextLocalDay(d)) {
+    const end = Math.min(nextLocalDay(d), resetMs);
+    if (end > now) {
+      break;
+    }
+    ends.push(d);
+  }
+  let days = 0;
+  for (let i = ends.length - 1; i >= 0; i--) {
+    const d = ends[i];
+    const from = Math.max(d, start);
+    const to = Math.min(nextLocalDay(d), resetMs);
+    const cumulative = at(to);
+    if (to <= firstReal && cumulative > eps) {
+      return { days, reachesStart: false };
+    }
+    if (!isWorkDay(d, opts) && cumulative - at(from) <= eps) {
+      continue;
+    }
+    const plan = (snap.entitlement * budgetDays(start, to, opts)) / total;
+    if (cumulative > plan + eps) {
+      return { days, reachesStart: false };
+    }
+    days++;
+  }
+  return { days, reachesStart: true };
 }
