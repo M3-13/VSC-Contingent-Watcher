@@ -212,6 +212,14 @@ export interface DashboardModel {
     copilotLanguage?: { id: string; label: string; enabled: boolean };
     /** Copilot offers a "snooze completions" command. */
     copilotSnoozeAvailable: boolean;
+    /** btw model: same as the working chat session, or the cheapest available ("auto"). */
+    btwModel: 'chat' | 'auto';
+    /** Model families btw may use in "auto" mode, cheapest first (prefix match). */
+    btwCheapModels: string[];
+    /** Where the btw window opens. */
+    btwOpenIn: 'side' | 'window';
+    /** btw may read the current chat session. */
+    btwIncludeChat: boolean;
   };
 }
 
@@ -258,7 +266,11 @@ export type DashboardSettingKey =
   | 'apiUrl'
   | 'unit'
   | 'copilotEagerness'
-  | 'copilotLanguage';
+  | 'copilotLanguage'
+  | 'btwModel'
+  | 'btwCheapModels'
+  | 'btwOpenIn'
+  | 'btwIncludeChat';
 
 export type WebviewMessage =
   | { type: 'ready' }

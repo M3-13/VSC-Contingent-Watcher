@@ -43,3 +43,25 @@ test('billing report yields credits per model and shares by cost', () => {
   assert.equal(res[1].credits, 160);
   assert.ok(Math.abs(res[0].share - 6 / 7.6) < 1e-9);
 });
+
+test('credits detected via unit field and credit-named fields', () => {
+  const s = parseCopilotUser(
+    { quota_snapshots: { premium_interactions: { unit: 'ai_credits', entitlement: 3900, remaining: 1000, unlimited: false } } },
+    0,
+  );
+  assert.equal(s?.unit, 'credits');
+  assert.equal(s?.used, 2900);
+  const f = parseCopilotUser(
+    { quota_snapshots: { premium_interactions: { entitlement: 300, remaining: 100, credits_entitlement: 3900, credits_remaining: 900 } } },
+    0,
+  );
+  assert.equal(f?.unit, 'credits');
+  assert.equal(f?.entitlement, 3900);
+  assert.equal(f?.remaining, 900);
+});
+
+test('top-level ai_credits object is used', () => {
+  const s = parseCopilotUser({ quota_snapshots: { premium_interactions: { entitlement: 300, remaining: 100 } }, ai_credits: { entitlement: 1000, remaining: 250 } }, 0);
+  assert.equal(s?.unit, 'credits');
+  assert.equal(s?.used, 750);
+});

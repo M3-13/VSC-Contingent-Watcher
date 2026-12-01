@@ -78,3 +78,8 @@ export function matchModel<T extends LmInfo>(models: readonly T[], ref: string |
   }
   return undefined;
 }
+
+/** Sorted unique model families (for messages). */
+export function availableFamilies(models: readonly LmInfo[]): string[] {
+  return [...new Set(models.map((m) => m.family))].sort();
+}

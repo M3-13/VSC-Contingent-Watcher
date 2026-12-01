@@ -12,6 +12,27 @@ function isCreditKey(k: string): boolean {
   return /credit/i.test(k);
 }
 
+/** A quota object that says it is measured in credits (key, unit field or credit-named fields). */
+function isCreditQuota(k: string, q: any): boolean {
+  if (isCreditKey(k)) {
+    return true;
+  }
+  const unit = String(q?.unit ?? q?.quota_unit ?? q?.unit_type ?? q?.type ?? '');
+  return /credit/i.test(unit) || Object.keys(q ?? {}).some((f) => /credit/i.test(f) && num(q[f]) !== undefined);
+}
+
+/**
+ * Some responses carry credit numbers as extra fields on a quota object
+ * (e.g. `credits_entitlement`, `remaining_credits`); prefer those when present.
+ */
+function creditFields(q: any): { entitlement?: number; remaining?: number; used?: number } {
+  const pick = (re: RegExp) => {
+    const f = Object.keys(q ?? {}).find((x) => /credit/i.test(x) && re.test(x) && num(q[x]) !== undefined);
+    return f ? num(q[f]) : undefined;
+  };
+  return { entitlement: pick(/entitle|limit|total|included|allowance/i), remaining: pick(/remain|left|available/i), used: pick(/used|consumed|spent/i) };
+}
+
 function num(v: unknown): number | undefined {
   const n = typeof v === 'string' ? Number(v) : v;
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
@@ -43,10 +64,17 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
   if (!body || typeof body !== 'object') {
     return undefined;
   }
-  const snapshots: Record<string, any> = body.quota_snapshots ?? {};
+  // Credits may also come as a top-level object next to quota_snapshots.
+  const snapshots: Record<string, any> = { ...(body.quota_snapshots ?? {}) };
+  for (const top of ['ai_credits', 'credits', 'credit_quota']) {
+    if (body[top] && typeof body[top] === 'object' && !snapshots[top]) {
+      snapshots[top] = body[top];
+    }
+  }
   const keys = Object.keys(snapshots);
   const metered = keys.filter((k) => !IGNORED.has(k) && snapshots[k] && typeof snapshots[k] === 'object');
-  const credit = metered.find((k) => isCreditKey(k) && !snapshots[k].unlimited) ?? metered.find(isCreditKey);
+  const credit =
+    metered.find((k) => isCreditQuota(k, snapshots[k]) && !snapshots[k].unlimited) ?? metered.find((k) => isCreditQuota(k, snapshots[k]));
   const request = REQUEST_KEYS.find((k) => snapshots[k]);
   // Credits (usage-based billing) are what costs money, so they win in "auto".
   const key =
@@ -59,8 +87,13 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
   const q = snapshots[key] ?? {};
 
   const unlimited = q.unlimited === true;
-  const entitlement = num(q.entitlement) ?? 0;
-  let remaining = num(q.remaining) ?? num(q.quota_remaining);
+  const isCredit = isCreditQuota(key, q);
+  const cf = isCredit ? creditFields(q) : {};
+  const entitlement = cf.entitlement ?? num(q.entitlement) ?? 0;
+  let remaining = cf.remaining ?? num(q.remaining) ?? num(q.quota_remaining);
+  if (remaining === undefined && cf.used !== undefined) {
+    remaining = entitlement - cf.used;
+  }
   const pct = num(q.percent_remaining);
   if (remaining === undefined && pct !== undefined) {
     remaining = (entitlement * pct) / 100;
@@ -68,7 +101,7 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
   remaining = Math.max(0, remaining ?? entitlement);
   const used = Math.max(0, entitlement - remaining);
 
-  const unit: QuotaUnit = /credit/i.test(key) ? 'credits' : 'requests';
+  const unit: QuotaUnit = isCredit ? 'credits' : 'requests';
 
   return {
     entitlement,

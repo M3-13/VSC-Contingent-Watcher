@@ -10,7 +10,7 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
   - **Verlauf:** woran du gearbeitet hast und wie lange, automatisch wie bei WakaTime (aktive Zeit und Verbrauch pro Repository, Branch und Tag; main/master pro Tag, Feature-Branches über die Woche; dazu deine letzten Commit-Nachrichten; pausierbar), Monatsrückblick und **Verbrauch** wie `/usage` in Claude Code: welche Chat-Sessions und Modelle heute, in 7 Tagen oder im Monat wie viel gekostet haben
   - **Tipps:** Spartipps passend zur aktuellen Lage
   - **Einstellungen:** Anzeige, Warnungen, Budget, Akzentfarbe, Statusleisten-Icon und -Farbe, Copilot-Schalter
-- **btw – Nebenfrage wie in Claude Code:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` öffnet ein schmales btw-Fenster neben dem Editor, auch während der Agent arbeitet. Eine Frage, eine Antwort, sofort. btw kennt den Kontext deiner laufenden Chat-Sitzung (aus dem lokalen Chat-Speicher von VS Code: letzte Runden inklusive dem, was der Agent getan hat), die nicht committeten Git-Änderungen, die zuletzt bearbeiteten Dateien und deinen Editor. Es antwortet mit dem Modell der Sitzung. Im Chat landet nichts, keine neue Sitzung, und `Esc` bringt dich zurück in den Chat. Alternativ im Chat selbst: `/btw deine Frage` (ab VS Code 1.110 beantwortet der Agent sie kurz und arbeitet danach weiter).
+- **btw – Nebenfrage wie in Claude Code:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` öffnet das eigene btw-Fenster (neben dem Editor oder als eigenes Fenster), auch während der Agent arbeitet. Eine Frage, eine Antwort, sofort. btw kennt den Kontext deiner laufenden Chat-Sitzung (aus dem lokalen Chat-Speicher von VS Code: letzte Runden inklusive dem, was der Agent getan hat), die nicht committeten Git-Änderungen, die zuletzt bearbeiteten Dateien und deinen Editor. Modell: **wie im Chat** oder **Auto** (das günstigste verfügbare aus deiner Liste, nie ein Premium-Modell) – umschaltbar im Fenster oder in den Einstellungen. Im Chat landet nichts, keine neue Sitzung, und `Esc` bringt dich zurück in den Chat. Auch aus dem Chat heraus: `/btw deine Frage` (VS Code ≥ 1.110, auch während der Agent arbeitet) leitet die Frage über das Tool `#btw` ins btw-Fenster; der Agent beantwortet sie nicht selbst und arbeitet danach weiter.
 - **Credits statt Requests:** Meldet GitHub AI-Credits (nutzungsbasierte Abrechnung), zeigt die Extension Credits an. Das ist einstellbar über `contingentWatcher.unit`.
 - **Bedarf (geschätzt):** wie viel dein Monat bei deinem Tempo gebraucht hätte, auch wenn das Kontingent schon leer ist, und wie viel pro Tag gereicht hätte.
 - **Hinweis gegen Verfall:** In der letzten Monatswoche meldet die Extension, wenn ein Teil des Kontingents voraussichtlich ungenutzt verfällt.
@@ -52,6 +52,9 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 | `contingentWatcher.usageReport.enabled` | `true` | Verbrauch pro Chat-Session und Modell aufzeichnen (nur lokal, ohne Prompts). |
 | `contingentWatcher.unit` | `auto` | Anzeige: `auto` (Credits, wenn vorhanden), `credits` oder `requests`. |
 | `contingentWatcher.btw.includeChat` | `true` | btw darf die aktuelle Chat-Sitzung lesen (lokaler Chat-Speicher von VS Code). |
+| `contingentWatcher.btw.model` | `chat` | Modell für btw: `chat` (wie die Chat-Sitzung) oder `auto` (günstigstes aus `btw.cheapModels`). |
+| `contingentWatcher.btw.cheapModels` | `gpt-5-mini, gpt-4.1, gpt-4o-mini, gpt-4o, claude-haiku, gemini-flash` | Günstige Modelle für `auto`, in dieser Reihenfolge (Präfix-Treffer). |
+| `contingentWatcher.btw.openIn` | `side` | btw-Fenster neben dem Editor (`side`) oder als eigenes Fenster (`window`). |
 
 ## Befehle
 

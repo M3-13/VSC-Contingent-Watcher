@@ -2,6 +2,9 @@
 
 ## Unveröffentlicht
 
+- btw: Modus **Auto** (günstigstes verfügbares Modell aus `btw.cheapModels`, nie Premium) neben „wie im Chat“; im Fenster per Modell-Chip umschaltbar, im Dashboard unter Einstellungen › btw; alte `chat.preferredModels` werden übernommen
+- btw: Fenster wahlweise neben dem Editor oder als eigenes Fenster (`btw.openIn`)
+- `/btw` im Chat leitet die Frage über das Tool `#btw` ins btw-Fenster, der Agent arbeitet danach weiter
 - Verlauf: Karte „Verbrauch“ wie `/usage` in Claude Code: Gesamt, Top-Sessions und Verbrauch pro Modell für Heute, 7 Tage oder Monat; geschätzt aus dem lokalen Chat-Verlauf, ohne Prompts zu speichern (`contingentWatcher.usageReport.enabled`); mit Token die offiziellen GitHub-Zahlen pro Modell
 - Übersicht: Kachel „Tagesbudget“ entfällt (steht unter „Heute“); die Reset-Zeile nennt die verbleibenden Arbeitstage
 

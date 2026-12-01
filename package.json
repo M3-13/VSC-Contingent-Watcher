@@ -230,6 +230,29 @@
         "path": "./prompts/btw.prompt.md"
       }
     ],
+    "languageModelTools": [
+      {
+        "name": "contingent_btw",
+        "toolReferenceName": "btw",
+        "displayName": "%tool.btw.displayName%",
+        "userDescription": "%tool.btw.userDescription%",
+        "modelDescription": "Shows the user's side question and its answer in the Copilot Contingent btw window. Call this when the user asks a /btw side question; pass the question verbatim; do not answer it yourself. After calling it, continue your previous task.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(comment-discussion)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "description": "The user's side question, verbatim (the text after /btw)."
+            }
+          },
+          "required": [
+            "question"
+          ]
+        }
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -476,6 +499,54 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "%cfg.btwIncludeChat%"
+        },
+        "contingentWatcher.btw.model": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "%cfg.btwModel.chat%",
+            "%cfg.btwModel.auto%"
+          ],
+          "default": "chat",
+          "markdownDescription": "%cfg.btwModel%"
+        },
+        "contingentWatcher.btw.cheapModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "gpt-5-mini",
+            "gpt-4.1",
+            "gpt-4o-mini",
+            "gpt-4o",
+            "claude-haiku",
+            "gemini-flash"
+          ],
+          "markdownDescription": "%cfg.btwCheapModels%"
+        },
+        "contingentWatcher.btw.openIn": {
+          "type": "string",
+          "enum": [
+            "side",
+            "window"
+          ],
+          "enumDescriptions": [
+            "%cfg.btwOpenIn.side%",
+            "%cfg.btwOpenIn.window%"
+          ],
+          "default": "side",
+          "markdownDescription": "%cfg.btwOpenIn%"
+        },
+        "contingentWatcher.chat.preferredModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "markdownDeprecationMessage": "%cfg.preferredModels.deprecated%"
         }
       }
     },
