@@ -397,7 +397,7 @@ test('webview: btw settings group: model mode, model checklist only in auto, ope
   ]);
   if (process.env.BTW_SHOT) {
     await v.p.addStyleTag({ content: DARK });
-    await v.p.evaluate(() => document.body.classList.add('vscode-dark'));
+    await v.p.evaluate(() => (globalThis as any).document.body.classList.add('vscode-dark'));
     await v.p.locator('.card.group', { hasText: 'Cheap models' }).screenshot({ path: process.env.BTW_SHOT });
   }
   // Check an available model → appended by family; uncheck an entry → removed.

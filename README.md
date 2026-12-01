@@ -130,7 +130,7 @@ Der Tab *Tipps* zeigt nur die Tipps, die gerade zu deiner Lage passen: je nach S
 
 Eine Frage, eine Antwort, sofort, auch während der Agent arbeitet. Wie `/btw` in Claude Code.
 
-- **Öffnen:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` oder **Copilot Contingent: Nebenfrage stellen (btw)**. Das Fenster öffnet sich neben dem Editor oder als eigenes Fenster.
+- **Öffnen:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` oder **Copilot Contingent: Nebenfrage stellen (btw)**. Das Fenster öffnet sich neben dem Editor, als eigenes Fenster oder als Inline-Popup im Editor (`Strg+Alt+Umschalt+I`).
 - **Aus dem Chat:** `/btw deine Frage` leitet die Frage ins btw-Fenster. Der Agent beantwortet sie nicht selbst und arbeitet danach weiter.
 - **Kontext:** die laufende Chat-Sitzung (letzte Runden inklusive der Agent-Aktionen), nicht committete Git-Änderungen, zuletzt bearbeitete Dateien und dein Editor.
 - **Modell:** *wie im Chat* oder *Auto* (das günstigste verfügbare aus deiner Liste, nie ein Premium-Modell).
@@ -179,8 +179,8 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 | `contingentWatcher.activity.paused` | `false` | Aufzeichnung vorübergehend pausieren. |
 | `contingentWatcher.usageReport.enabled` | `true` | Verbrauch pro Chat-Session und Modell aufzeichnen (nur lokal, ohne Prompts). |
 | `contingentWatcher.btw.model` | `chat` | Modell für btw: `chat` (wie die Chat-Sitzung) oder `auto` (günstigstes aus `btw.cheapModels`). |
-| `contingentWatcher.btw.cheapModels` | `gpt-5-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `claude-haiku`, `gemini-flash` | Günstige Modelle für `auto`, in dieser Reihenfolge (Präfix-Treffer). |
-| `contingentWatcher.btw.openIn` | `side` | btw-Fenster neben dem Editor (`side`) oder als eigenes Fenster (`window`). |
+| `contingentWatcher.btw.cheapModels` | `gpt-5-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `claude-haiku`, `gemini-flash` | Günstige Modelle für `auto`, in dieser Reihenfolge. Im Dashboard per Auswahlliste aus den verfügbaren Copilot-Modellen. |
+| `contingentWatcher.btw.openIn` | `side` | btw-Fenster neben dem Editor (`side`), als eigenes Fenster (`window`) oder als Inline-Popup im Editor (`inline`). |
 | `contingentWatcher.btw.includeChat` | `true` | btw darf die aktuelle Chat-Sitzung lesen (lokaler Chat-Speicher von VS Code). |
 
 </details>
@@ -198,6 +198,7 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 | **Copilot Contingent: Aktivitätsaufzeichnung pausieren/fortsetzen** | Verlauf pausieren oder fortsetzen |
 | **Copilot Contingent: Verbrauch pro Modell einrichten (GitHub-Token)** | Optionaler Token für die offiziellen Zahlen pro Modell |
 | **Copilot Contingent: Nebenfrage stellen (btw)** | btw-Fenster öffnen (`Strg+Alt+Umschalt+B`) |
+| **Copilot Contingent: Nebenfrage inline stellen (btw)** | btw als Popup an der Cursorposition (`Strg+Alt+Umschalt+I`) |
 | **Copilot Contingent: Log anzeigen** | Anbieter, URL und HTTP-Status der Abfragen |
 
 ## Datenschutz
