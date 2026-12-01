@@ -8,9 +8,9 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { readSessionHeader } from './context';
-import { BtwModelSource, btwMode, chooseBtwModel, findBtwModel, setBtwMode } from './model';
+import { BtwModelSource, btwMode, cheapModels, chooseBtwModel, copilotModels, findBtwModel, setBtwMode } from './model';
 import { runBtwQuestion } from './run';
-import { openInOf } from './settings';
+import { isIncludedModel, matchesCheap, openInOf } from './settings';
 
 type CardStatus = 'thinking' | 'streaming' | 'done' | 'cancelled' | 'error';
 
@@ -236,7 +236,7 @@ export class BtwWindow implements vscode.Disposable {
 
   /** Model menu: same as chat / auto (cheapest) / pick a specific model for this window. */
   private async chooseModel(): Promise<void> {
-    type Item = vscode.QuickPickItem & { action?: 'chat' | 'auto' | 'pick' };
+    type Item = vscode.QuickPickItem & { action?: 'chat' | 'auto' | 'pick' | 'cheap' };
     const mode = btwMode();
     const items: Item[] = [
       {
@@ -251,6 +251,11 @@ export class BtwWindow implements vscode.Disposable {
         detail: vscode.l10n.t('The first available model from contingentWatcher.btw.cheapModels'),
         action: 'auto',
       },
+      {
+        label: vscode.l10n.t('Models for Auto…'),
+        detail: vscode.l10n.t('Choose from the available Copilot models'),
+        action: 'cheap',
+      },
     ];
     if (mode === 'chat') {
       // A one-off model only makes sense in "Same as chat"; in Auto the cheap list decides.
@@ -261,6 +266,10 @@ export class BtwWindow implements vscode.Disposable {
     }
     const pick = await vscode.window.showQuickPick(items, { title: vscode.l10n.t('Model for btw') });
     if (!pick?.action) {
+      return;
+    }
+    if (pick.action === 'cheap') {
+      await chooseCheapModels();
       return;
     }
     if (pick.action === 'pick') {
@@ -384,6 +393,41 @@ export class BtwWindow implements vscode.Disposable {
     this.panel = undefined;
     this.disposables.forEach((d) => d.dispose());
   }
+}
+
+/** Multi-select of the available models for the "Auto" list (stored as families, order kept). */
+async function chooseCheapModels(): Promise<void> {
+  let models: vscode.LanguageModelChat[];
+  try {
+    models = await copilotModels();
+  } catch (err) {
+    void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    return;
+  }
+  const families = [...new Map(models.map((m) => [m.family, m])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (!families.length) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('No Copilot models are available right now. Sign in to GitHub Copilot Chat to choose them.'));
+    return;
+  }
+  const list = cheapModels();
+  const inList = (f: string) => list.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e));
+  const picked = await vscode.window.showQuickPick(
+    families.map((m) => ({
+      label: m.name,
+      description: m.family + (isIncludedModel(m) ? ` · ${vscode.l10n.t('free')}` : ''),
+      picked: inList(m.family),
+      family: m.family,
+    })),
+    { canPickMany: true, title: vscode.l10n.t('Models for Auto'), placeHolder: vscode.l10n.t('Cheapest first; the first available one answers') },
+  );
+  if (!picked) {
+    return;
+  }
+  const chosen = new Set(picked.map((p) => p.family));
+  // Keep existing entries (and their order) that are still chosen, then add new ones.
+  const kept = list.filter((e) => families.some((m) => chosen.has(m.family) && (m.family.toLowerCase() === e.toLowerCase() || matchesCheap(m.family, e))));
+  const added = [...chosen].filter((f) => !kept.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e)));
+  await vscode.workspace.getConfiguration('contingentWatcher').update('btw.cheapModels', [...kept, ...added], vscode.ConfigurationTarget.Global);
 }
 
 /** Focus back to the chat input (best effort). */
