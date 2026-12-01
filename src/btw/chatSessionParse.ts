@@ -780,7 +780,7 @@ export function pickWorkingSession<T extends SessionCandidate>(candidates: reado
 // ------------------------------------------------------------------ /btw requests
 
 /** "/btw …", "#prompt:btw.prompt.md …", "#prompt:btw …" at the start of the text. */
-const BTW_TEXT = /^\s*(?:\/btw\b|#prompt:\S*?btw(?:\.prompt\.md)?\b)\s*/i;
+const BTW_TEXT = /^\s*(?:\/btw(?:\.prompt\.md)?|#prompt:(?:\S*[\\/])?btw(?:\.prompt\.md)?)(?=\s|$)\s*/i;
 const BTW_REF = /(?:^|[\\/:])btw(?:\.prompt\.md)?$/i;
 
 /** Variables / parts that reference the btw prompt file. */
