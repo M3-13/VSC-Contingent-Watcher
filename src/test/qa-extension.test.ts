@@ -954,3 +954,19 @@ test('activity: old stored per-branch items are kept as legacy items', async (t)
   assert.match(items[1].title, /^main · \S/, 'per-day items keep the date in the title');
   assert.deepEqual(items[0].details, ['Add x']);
 });
+
+test('refresh never stalls on an open notification (regression: 2 min interval, last update 2 h ago)', async (t) => {
+  // Wed 18 Nov: start at 10 % used (no notification yet).
+  const b = await boot(t, { handler: () => json(BODIES.requests(270)), now: Date.UTC(2026, 10, 18, 12) });
+  // From now on the user never dismisses a notification.
+  b.env.notificationAnswer = (() => new Promise(() => undefined)) as any;
+  // 60 % used → the 50 % notification is shown and stays open.
+  b.setBody(() => json(BODIES.requests(120)));
+  const within = (p: Promise<unknown>, ms: number) =>
+    Promise.race([p.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
+  assert.ok(await within(b.refresh(), 3000), 'refresh with open notification returned');
+  assert.equal(b.env.notifications.length, 1);
+  const before = b.fetchCalls.length;
+  assert.ok(await within(b.refresh(), 3000), 'next refresh not blocked');
+  assert.ok(b.fetchCalls.length > before, `fetched again (${before} → ${b.fetchCalls.length})`);
+});

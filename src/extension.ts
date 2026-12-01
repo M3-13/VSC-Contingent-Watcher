@@ -70,7 +70,7 @@ class Controller implements vscode.Disposable {
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly state: State,
-    log: vscode.LogOutputChannel,
+    private readonly log: vscode.LogOutputChannel,
   ) {
     this.service = new QuotaService(log);
     this.activity = new ActivityTracker(context.globalState, this.cfg.activityTracking);
@@ -146,7 +146,24 @@ class Controller implements vscode.Disposable {
   }
 
   refresh(interactive = false): Promise<void> {
-    this.inFlight ??= this.doRefresh(interactive).finally(() => (this.inFlight = undefined));
+    // A refresh must never block later ones: give up waiting after 45 s (the
+    // HTTP request itself times out after 15 s; this guards everything else).
+    // Interactive sign-in may legitimately take longer.
+    if (!this.inFlight) {
+      const run = this.doRefresh(interactive);
+      const guarded = interactive
+        ? run
+        : Promise.race([
+            run,
+            new Promise<void>((resolve) =>
+              setTimeout(() => {
+                this.log.warn('refresh: still pending after 45 s, allowing new refreshes');
+                resolve();
+              }, 45_000).unref?.(),
+            ),
+          ]);
+      this.inFlight = guarded.finally(() => (this.inFlight = undefined));
+    }
     return this.inFlight;
   }
 
@@ -182,7 +199,9 @@ class Controller implements vscode.Disposable {
         const forecast = this.forecast(res.snapshot);
         this.view = { kind: 'ok', snap: res.snapshot, forecast };
         this.render();
-        await maybeNotify(res.snapshot, forecast, this.cfg, this.state);
+        // Not awaited: the promise of a notification only settles when the user
+        // dismisses it, which would otherwise block every following refresh.
+        void maybeNotify(res.snapshot, forecast, this.cfg, this.state).catch((e) => this.log.warn(`notify: ${String(e)}`));
         return;
       }
       case 'error': {
