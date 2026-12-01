@@ -249,34 +249,61 @@
 
   let streakSeq = 0;
 
-  /** Streak symbol for a tier (0 = none yet … 5 = radiant), size in px. */
-  function streakSymbol(tier, size, shine = false) {
+  /** Animation per tier (CSS only; tier 0 is static). */
+  const STREAK_ANIM = ['', 'anim-breathe', 'anim-twinkle', 'anim-pulse', 'anim-radiance', 'anim-gem'];
+
+  /** Ticks on a circle (rays), as one path. */
+  function rays(n, r0, r1, offsetDeg) {
+    let d = '';
+    for (let k = 0; k < n; k++) {
+      const a = ((offsetDeg + (k * 360) / n) * Math.PI) / 180;
+      const p = (r) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
+      d += `M${p(r0)}L${p(r1)}`;
+    }
+    return d;
+  }
+
+  /**
+   * Streak symbol for a tier (0 = none yet … 5 = radiant), size in px.
+   * opts.small: the inline label icon (static, slow twinkle from tier 4).
+   * opts.levelUp: play the one-time level-up burst.
+   */
+  function streakSymbol(tier, size, opts = {}) {
     const tr = clamp(Math.round(Number(tier) || 0), 0, 5);
     const id = `sg${++streakSeq}`;
     let body;
     switch (tr) {
       case 0:
-        body = `<path class="s-outline" d="${sparkPath(12, 12, 8.5)}"/>`;
+        body = `<path class="s-core s-outline" d="${sparkPath(12, 12, 8.5)}"/>`;
         break;
       case 1:
-        body = `<path class="s-fill" d="${sparkPath(12, 12, 6.5)}"/>`;
+        body = `<circle class="s-glow s-breath" cx="12" cy="12" r="8"/><path class="s-core s-fill" d="${sparkPath(12, 12, 6.5)}"/>`;
         break;
       case 2:
-        body = `<path class="s-fill" d="${sparkPath(12, 12, 9.5)}"/>`;
+        body = `<path class="s-core s-fill" d="${sparkPath(12, 12, 9.5)}"/>`;
         break;
       case 3:
         body = `<circle class="s-glow" cx="12" cy="12" r="10.5"/><circle class="s-ring" cx="12" cy="12" r="10.5"/>
-          <path class="s-fill" d="${sparkPath(12, 12, 8.5)}"/>`;
+          <circle class="s-ring s-pulse" cx="12" cy="12" r="10.5"/><path class="s-core s-fill" d="${sparkPath(12, 12, 8.5)}"/>`;
         break;
       case 4:
         body = `<circle class="s-glow" cx="12" cy="12" r="10.5"/><circle class="s-ring" cx="12" cy="12" r="10.5"/>
-          <path fill="url(#${id})" d="${sparkPath(11, 13, 8)}"/><path class="s-fill2" d="${sparkPath(18.5, 5.5, 3.6)}"/>`;
+          <path class="s-ray s-rays" d="${rays(8, 8.4, 9.8, 22.5)}"/>
+          <path class="s-core" fill="url(#${id})" d="${sparkPath(11, 13, 8)}"/><path class="s-fill2" d="${sparkPath(18.5, 5.5, 3.6)}"/>`;
         break;
       default:
-        body = `<circle class="s-glow" cx="12" cy="12" r="11"/><circle class="s-ring" cx="12" cy="12" r="11"/>
-          <path class="s-ray" d="M4.6 4.6l1.6 1.6M19.4 4.6l-1.6 1.6M4.6 19.4l1.6-1.6M19.4 19.4l-1.6-1.6"/>
-          <path fill="url(#${id})" d="${sparkPath(12, 12, 9)}"/><path class="s-gem" d="${sparkPath(12, 12, 3)}"/>
-          <path class="s-fill2" d="${sparkPath(19.6, 4.4, 2.6)}"/><path class="s-fill2" d="${sparkPath(4.6, 19.4, 2)}"/>`;
+        body = `<defs><clipPath id="${id}c"><path d="${sparkPath(12, 12, 9)}"/></clipPath>
+            <linearGradient id="${id}h" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/>
+            <stop offset=".5" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+          <circle class="s-glow" cx="12" cy="12" r="11"/><circle class="s-ring" cx="12" cy="12" r="11"/>
+          <path class="s-ray" d="${rays(4, 8.2, 10, 45)}"/>
+          <path class="s-core s-shimmer" fill="url(#${id})" d="${sparkPath(12, 12, 9)}"/><path class="s-gem" d="${sparkPath(12, 12, 3)}"/>
+          <g clip-path="url(#${id}c)"><rect class="s-sweep" x="-10" y="0" width="8" height="24" fill="url(#${id}h)"/></g>
+          <g class="s-orbit"><path class="s-fill2" d="${sparkPath(23, 12, 1.7)}"/><path class="s-fill2" d="${sparkPath(6.5, 21.53, 1.4)}"/><path class="s-fill2" d="${sparkPath(
+            6.5,
+            2.47,
+            1.2,
+          )}"/></g>`;
     }
     const grad =
       tr >= 4
@@ -284,7 +311,12 @@
             tr === 5 ? '<stop class="ss2" offset="1"/>' : '<stop class="ss1" offset="1"/>'
           }</linearGradient></defs>`
         : '';
-    return `<svg class="streak-sym tier-${tr}${shine ? ' shine' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${grad}${body}</svg>`;
+    // Level-up: six tiny sparks fly out once.
+    const burst = opts.levelUp
+      ? `<g class="s-burst">${[0, 1, 2, 3, 4, 5].map(() => `<path class="s-spark" d="${sparkPath(12, 12, 1.6)}"/>`).join('')}</g>`
+      : '';
+    const motion = reducedMotion() ? '' : opts.small ? (tr >= 4 ? ' anim-slow' : '') : ` ${STREAK_ANIM[tr]}${opts.levelUp ? ' levelup' : ''}`;
+    return `<svg class="streak-sym tier-${tr}${opts.small ? ' sym-sm' : ''}${motion}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${grad}${body}${burst}</svg>`;
   }
 
   /** Small icon for the pace status chip (instead of a coloured dot). */
@@ -545,7 +577,7 @@
   }
 
   function tile(o) {
-    return `<div class="tile ${o.tone ? `tone-${o.tone}` : ''} ${o.cls || ''}" ${o.title ? `title="${esc(o.title)}"` : ''}>${
+    return `<div class="tile ${o.tone ? `tone-${o.tone}` : ''} ${o.cls || ''}" ${o.title ? `title="${esc(o.title)}"` : ''}${o.focusable ? ' tabindex="0"' : ''}>${
       o.badge ? `<span class="tile-badge">${o.badge}</span>` : ''
     }
       <div class="tile-label">${o.icon || ''}<span>${o.label}</span></div>
@@ -604,14 +636,15 @@
       const ended = d.length > 0 && (d[d.length - 1].exhausted || (d.length > 1 && d[d.length - 2].exhausted));
       list.push(
         tile({
-          icon: streakSymbol(m.streakTier, 12),
+          icon: streakSymbol(m.streakTier, 12, { small: true }),
           label: t('streak'),
           value: m.streakDays === 1 ? t('streakOne') : t('streakMany', fmt(m.streakDays)),
           sub: ended && m.streakDays === 0 ? t('streakEnded') : t('withinBudget'),
           tone: m.streakDays > 0 ? 'good' : '',
           title: raw('streakLevel', fmt(m.streakTier || 0), fmt(m.streakBest || 0)),
-          badge: streakSymbol(m.streakTier, 30, streakShine(m.streakTier)),
+          badge: streakSymbol(m.streakTier, 30, { levelUp: streakShine(m.streakTier) }),
           cls: 'tile-streak',
+          focusable: true,
         }),
       );
     } else {
@@ -2160,6 +2193,11 @@
     }
   });
   window.addEventListener('resize', () => forceCrispRepaint());
+
+  // Pause the streak animation while the view is not visible (no CPU in the background).
+  const syncVisibility = () => app.classList.toggle('anim-paused', document.hidden);
+  document.addEventListener('visibilitychange', syncVisibility);
+  syncVisibility();
 
   post({ type: 'ready' });
 })();
