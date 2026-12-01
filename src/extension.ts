@@ -23,7 +23,7 @@ import { BillingService } from './billingService';
 import { resolveColor } from './core/appearance';
 import { expectedSurplus } from './core/surplus';
 import { BtwService } from './btw/service';
-import { btwModeOf, cheapModelsOf, cleanModelList, openInOf } from './btw/settings';
+import { btwModeOf, cheapModelsOf, cleanModelList, isIncludedModel, openInOf } from './btw/settings';
 import { migrateBtwSettings } from './btw/migrate';
 import { registerBtwTool } from './btw/tool';
 import { UsageReport } from './usageReport';
@@ -93,6 +93,11 @@ class Controller implements vscode.Disposable {
     this.activity.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
     this.billing.onDidChange(() => this.dashboard?.update(this.model()));
     this.usage.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
+    // Copilot models for the btw "Auto" list (refreshed when Copilot's models change).
+    void this.refreshModels();
+    if (typeof vscode.lm?.onDidChangeChatModels === 'function') {
+      this.disposables.push(vscode.lm.onDidChangeChatModels(() => void this.refreshModels()));
+    }
     this.bar = new StatusBar(this.cfg);
     this.dashboard = new DashboardViewProvider(context.extensionUri, {
       getModel: () => this.model(),
@@ -105,6 +110,25 @@ class Controller implements vscode.Disposable {
       this.view = { kind: 'ok', snap: last, forecast: this.forecast(last) };
     }
     this.render();
+  }
+
+  private availableModels: DashboardModel['settings']['availableModels'] = [];
+  private readonly disposables: vscode.Disposable[] = [];
+
+  private async refreshModels(): Promise<void> {
+    try {
+      const models = await vscode.lm.selectChatModels({ vendor: 'copilot' });
+      const byFamily = new Map<string, { family: string; name: string; free: boolean }>();
+      for (const m of models) {
+        if (!byFamily.has(m.family)) {
+          byFamily.set(m.family, { family: m.family, name: m.name, free: isIncludedModel(m) });
+        }
+      }
+      this.availableModels = [...byFamily.values()].sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      this.availableModels = [];
+    }
+    this.dashboard?.update(this.model());
   }
 
   private get forecastOpts() {
@@ -319,6 +343,7 @@ class Controller implements vscode.Disposable {
         btwCheapModels: cheapModelsOf(own.get<unknown>('btw.cheapModels')),
         btwOpenIn: openInOf(own.get<string>('btw.openIn')),
         btwIncludeChat: own.get<boolean>('btw.includeChat', true) !== false,
+        availableModels: this.availableModels,
         unit: (['credits', 'requests'] as const).find((u) => u === own.get<string>('unit')) ?? 'auto',
         accent: this.cfg.accent,
         statusBarIcon: this.cfg.statusBarIcon,
@@ -553,6 +578,7 @@ class Controller implements vscode.Disposable {
     this.activity.dispose();
     this.usage.dispose();
     this.billing.dispose();
+    this.disposables.forEach((d) => d.dispose());
   }
 }
 
