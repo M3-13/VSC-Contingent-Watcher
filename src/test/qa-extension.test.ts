@@ -634,8 +634,11 @@ test('dashboard: every setSetting key writes the right configuration key and val
     ['statusBarColor', '#ff8800', 'contingentWatcher.statusBar.color', '#ff8800'],
     ['surplusHint', false, 'contingentWatcher.warnings.surplusHint', false],
     ['activityTracking', false, 'contingentWatcher.activity.enabled', false],
-    ['ticketUrl', ' https://jira.example.com/browse/{id} ', 'contingentWatcher.activity.ticketUrl', 'https://jira.example.com/browse/{id}'],
-    ['ticketUrl', 'javascript:alert(1)', 'contingentWatcher.activity.ticketUrl', ''],
+    ['activityPaused', true, 'contingentWatcher.activity.paused', true],
+    ['activityPaused', 'yes', 'contingentWatcher.activity.paused', false],
+    ['holidays', 'none', 'contingentWatcher.budget.holidays', 'none'],
+    ['holidays', 'DE', 'contingentWatcher.budget.holidays', 'none'],
+    ['holidays', 'AT', 'contingentWatcher.budget.holidays', 'AT'],
     ['refreshIntervalMinutes', 500, 'contingentWatcher.refreshIntervalMinutes', 120],
     ['refreshIntervalMinutes', 1, 'contingentWatcher.refreshIntervalMinutes', 2],
     ['refreshIntervalMinutes', 15, 'contingentWatcher.refreshIntervalMinutes', 15],
@@ -722,10 +725,9 @@ test('dashboard: every DashboardCommand is handled', async (t) => {
   const dash = b.dashboard();
   b.env.quickPickAnswer = () => undefined;
   b.env.notificationAnswer = (n) => (n.message.includes('Clear the recorded activity') ? 'Clear' : undefined);
-  b.env.inputBoxAnswer = (o) => (o?.title === 'Start task' ? 'PROJ-7 Review' : undefined);
   const src = fs.readFileSync(path.join(ROOT, 'src', 'core', 'dashboardModel.ts'), 'utf8');
   const commands = [...src.split('export type DashboardCommand')[1].split(';')[0].matchAll(/'(\w+)'/g)].map((x) => x[1]);
-  assert.equal(commands.length, 17);
+  assert.equal(commands.length, 15);
   const expectations: Record<string, () => void> = {
     refresh: () => assert.ok(b.fetchCalls.length >= 2),
     signIn: () => undefined,
@@ -744,12 +746,6 @@ test('dashboard: every DashboardCommand is handled', async (t) => {
     configureBillingToken: () => assert.ok(b.env.notifications.some((n) => /fine-grained GitHub token/.test(n.message))),
     clearBillingToken: () => assert.equal(dash.model().models.state, 'notConfigured'),
     clearActivity: () => assert.ok(b.env.notifications.some((n) => /Clear the recorded activity/.test(n.message))),
-    startTask: () => assert.deepEqual([dash.model().activity.current?.manual, dash.model().activity.current?.title], [true, 'PROJ-7 Review']),
-    finishTask: () => {
-      const m = dash.model().activity;
-      assert.equal(m.current, undefined);
-      assert.deepEqual([m.items[0].kind, m.items[0].title, m.items[0].details], ['manual', 'PROJ-7', ['PROJ-7 Review']]);
-    },
     btw: () => assert.ok(b.env.webviewPanels.some((p: any) => p.viewType === 'contingentWatcher.btw')),
     snoozeCompletions: () => undefined,
   };
@@ -863,7 +859,7 @@ test('month review label is "November 2026" in UTC/Europe', async (t) => {
   }
 });
 
-// ------------------------------------------------------------------ activity (git units, tickets, legacy)
+// ------------------------------------------------------------------ activity (buckets per repo/branch/day, latest commits)
 
 /** A fake built-in git extension with one repository. */
 function fakeGit(head: { name?: string; commit?: string }, email = 'me@example.com') {
@@ -884,7 +880,7 @@ function fakeGit(head: { name?: string; commit?: string }, email = 'me@example.c
   return {
     ext: { id: 'vscode.git', isActive: true, exports: { getAPI: () => api } },
     /** Moves HEAD (commit, checkout, pull) and notifies like the git extension does. */
-    move(next: { name?: string; commit: string }, c?: { message: string; parents: string[]; authorEmail?: string }) {
+    move(next: { name?: string; commit: string }, c?: { message: string; parents: string[]; authorEmail?: string; commitDate?: Date }) {
       if (c) {
         commits.set(next.commit, { hash: next.commit, authorEmail: 'me@example.com', commitDate: new Date(Date.now()), ...c });
       }
@@ -894,65 +890,177 @@ function fakeGit(head: { name?: string; commit?: string }, email = 'me@example.c
   };
 }
 
-test('activity: own commit on main closes the unit; pull and checkout do not; tickets group with links', async (t) => {
+test('activity: usage per branch and day, latest own commits per branch; pulls and checkouts add no commits', async (t) => {
   const git = fakeGit({ name: 'main', commit: 'a' });
-  const b = await boot(t, { extensions: { 'vscode.git': git.ext }, config: { 'contingentWatcher.activity.ticketUrl': 'https://jira.example.com/browse/{id}' } });
+  const b = await boot(t, { extensions: { 'vscode.git': git.ext } });
   const dash = b.dashboard();
   const used = async (remaining: number) => {
     b.setBody(() => json(BODIES.requests(remaining)));
     await b.refresh();
     await settle(b.env);
   };
-  await used(110); // +10 on main
+  await used(110); // +10 on main (recent editor activity at start-up)
   let a = dash.model().activity;
-  assert.deepEqual([a.current?.title, a.current?.used, a.current?.manual], ['Uncommitted work on main', 10, false]);
-  assert.deepEqual(a.items, []);
+  assert.deepEqual([a.enabled, a.paused], [true, false]);
+  assert.deepEqual(a.today, { activeMinutes: 0, used: 10 });
+  assert.equal(a.days.length, 7);
+  assert.equal(a.days.at(-1).used, 10);
+  assert.deepEqual(a.week.map((w: any) => [w.repo, w.label, w.branch, w.used]), [['app', 'main · Thu', 'main', 10]]);
 
   git.move({ name: 'main', commit: 'b' }, { message: 'Fix login redirect\n\nbody', parents: ['a'] });
   await settle(b.env);
-  a = dash.model().activity;
-  assert.equal(a.current, undefined);
-  assert.deepEqual(a.items.map((i: any) => [i.kind, i.title, i.used, i.commits]), [['commit', 'Fix login redirect', 10, 1]]);
-
-  // A colleague's commit arrives by fast-forward pull: no new item.
+  assert.deepEqual(dash.model().activity.week[0].lastCommits, ['Fix login redirect']);
+  // A colleague's commit arrives by fast-forward pull: not noted.
   git.move({ name: 'main', commit: 'c' }, { message: 'Colleague work', parents: ['b'], authorEmail: 'colleague@example.com' });
-  // Checkout of a feature branch: no new item.
-  git.move({ name: 'feature/PROJ-5-validation', commit: 'z' }, { message: 'base', parents: ['q'] });
+  // Checkout of a feature branch at an old commit: not noted.
+  git.move({ name: 'feature/validation', commit: 'z' }, { message: 'base', parents: ['q'], commitDate: new Date(Date.now() - 5 * D) });
   await settle(b.env);
-  assert.equal(dash.model().activity.items.length, 1);
+  assert.deepEqual(dash.model().activity.week[0].lastCommits, ['Fix login redirect']);
 
-  await used(105); // +5 on the feature branch
-  a = dash.model().activity;
-  assert.deepEqual([a.current?.title, a.current?.ticket, a.current?.ticketUrl], ['PROJ-5', 'PROJ-5', 'https://jira.example.com/browse/PROJ-5']);
-  git.move({ name: 'feature/PROJ-5-validation', commit: 'y' }, { message: 'Add validation', parents: ['z'] });
+  // Usage now goes to the feature branch (the bucket last active is main, but it had no editor time).
+  await used(105);
+  git.move({ name: 'feature/validation', commit: 'y' }, { message: 'Add validation', parents: ['z'] });
   await settle(b.env);
   a = dash.model().activity;
-  assert.deepEqual(a.items.map((i: any) => [i.kind, i.title, i.used]), [
-    ['ticket', 'PROJ-5', 5],
-    ['commit', 'Fix login redirect', 10],
-  ]);
-  assert.equal(a.items[0].ticketUrl, 'https://jira.example.com/browse/PROJ-5');
-  assert.deepEqual(a.items[0].details, ['Add validation']);
-  assert.equal(dash.model().settings.ticketUrl, 'https://jira.example.com/browse/{id}');
+  assert.deepEqual(
+    a.week.map((w: any) => [w.label, w.used, w.lastCommits]),
+    [
+      ['main · Thu', 10, ['Fix login redirect']],
+      ['feature/validation', 5, ['Add validation']],
+    ],
+  );
+  assert.deepEqual(a.today, { activeMinutes: 0, used: 15 });
   // Stored locally in the new format, HEAD remembered for the next start.
   const stored = b.ctx.globalState.get<any>('activity');
-  assert.equal(stored.version, 2);
+  assert.equal(stored.version, 3);
   assert.equal(stored.heads['/work/app'], 'y');
+  // German weekday labels follow the display language.
+  const de = await boot(t, { locale: 'de', globalState: { activity: stored } });
+  assert.match(de.dashboard().model().activity.week[0].label, /^main · Do\.?$/);
 });
 
-test('activity: old stored per-branch items are kept as legacy items', async (t) => {
-  const old = [
+test('activity: paused tracking records nothing; the toggle command flips the setting', async (t) => {
+  const git = fakeGit({ name: 'main', commit: 'a' });
+  const b = await boot(t, { extensions: { 'vscode.git': git.ext }, config: { 'contingentWatcher.activity.paused': true } });
+  const dash = b.dashboard();
+  assert.equal(dash.model().activity.paused, true);
+  b.setBody(() => json(BODIES.requests(110)));
+  await b.refresh();
+  await settle(b.env);
+  git.move({ name: 'main', commit: 'b' }, { message: 'While paused', parents: ['a'] });
+  await settle(b.env);
+  assert.deepEqual(dash.model().activity.week, []);
+  await b.env.commands.get('contingentWatcher.toggleTrackingPause')!();
+  await settle(b.env);
+  assert.equal(cfg(b, 'activity.paused'), false);
+  assert.equal(dash.model().activity.paused, false);
+  b.setBody(() => json(BODIES.requests(100)));
+  await b.refresh();
+  await settle(b.env);
+  assert.equal(dash.model().activity.today.used, 10);
+  await b.env.commands.get('contingentWatcher.toggleTrackingPause')!();
+  assert.equal(cfg(b, 'activity.paused'), true);
+});
+
+test('activity: old stored data (v1 items, v2 units/open/manual) is migrated into buckets', async (t) => {
+  const v1 = [
     { id: 'app::feature/x', repo: 'app', branch: 'feature/x', detail: 'Add x', start: NOW - 3 * D, end: NOW - 2 * D, activeMs: 25 * 60_000, used: 4 },
     { id: 'app::main::2026-11-20', repo: 'app', branch: 'main', day: '2026-11-20', start: NOW - 6 * D, end: NOW - 6 * D + 1000, activeMs: 60_000, used: 0 },
   ];
-  const b = await boot(t, { globalState: { activity: old } });
-  const items = b.dashboard().model().activity.items;
-  assert.deepEqual(items.map((i: any) => [i.kind, i.title.split(' · ')[0], i.activeMinutes, i.used]), [
-    ['legacy', 'feature/x', 25, 4],
-    ['legacy', 'main', 1, 0],
-  ]);
-  assert.match(items[1].title, /^main · \S/, 'per-day items keep the date in the title');
-  assert.deepEqual(items[0].details, ['Add x']);
+  const b1 = await boot(t, { globalState: { activity: v1 } });
+  const w1 = b1.dashboard().model().activity.week;
+  assert.deepEqual(
+    w1.map((i: any) => [i.label.split(' · ')[0], i.activeMinutes, i.used, i.lastCommits]),
+    [
+      ['feature/x', 25, 4, ['Add x']],
+      ['main', 1, 0, []],
+    ],
+  );
+  const v2 = {
+    version: 2,
+    units: [{ id: 'commit:b', kind: 'commit', repo: 'app', branch: 'main', message: 'Fix', hash: 'b', start: NOW - D - 3600_000, end: NOW - D, activeMs: 30 * 60_000, used: 2, commits: 1 }],
+    open: [{ repo: 'app', branch: 'feature/y', start: NOW - 3600_000, end: NOW - 60_000, activeMs: 20 * 60_000, used: 1 }],
+    manual: { name: 'PROJ-1', start: NOW - 7200_000, end: NOW - 3600_000, activeMs: 10 * 60_000, used: 0 },
+    heads: { '/work/app': 'b' },
+  };
+  const b2 = await boot(t, { globalState: { activity: v2 } });
+  const a2 = b2.dashboard().model().activity;
+  assert.equal(a2.today.activeMinutes, 30);
+  assert.deepEqual(
+    a2.week.map((i: any) => [i.branch ?? '', i.activeMinutes]),
+    [
+      ['main', 30],
+      ['feature/y', 20],
+      ['', 10],
+    ],
+  );
+  // Garbage never breaks the start.
+  const b3 = await boot(t, { globalState: { activity: { version: 2, units: [null, 5], open: 'x' } } });
+  assert.deepEqual(b3.dashboard().model().activity.week, []);
+});
+
+// ------------------------------------------------------------------ holidays, streak across months
+
+test('holidays: Austrian holidays are days off by default (chart marks them, German names)', async (t) => {
+  // Mon 7 Dec 2026, December cycle: Tue 8 Dec and Fri 25 Dec are holidays.
+  const now = Date.UTC(2026, 11, 9, 12);
+  const body = () => json(BODIES.requests(250, 300, '2027-01-01'));
+  const b = await boot(t, { now, handler: body, locale: 'de' });
+  const m = b.dashboard().model();
+  assert.equal(m.settings.holidays, 'AT');
+  const d8 = m.metrics.daily.find((d: any) => d.date === '2026-12-08');
+  assert.deepEqual([d8.offDay, d8.holiday], [true, 'Mariä Empfängnis']);
+  assert.equal(m.metrics.daily.find((d: any) => d.date === '2026-12-09').holiday, undefined);
+  const close = (a: number, e: number, what: string) => assert.ok(Math.abs(a - e) < 1e-6, `${what}: ${a} vs ${e}`);
+  if (new Date(Date.UTC(2026, 11, 1)).getHours() === 0) {
+    close(m.metrics.planPerDay, 300 / 21, 'planPerDay with holidays');
+  }
+  const off = await boot(t, { now, handler: body, config: { 'contingentWatcher.budget.holidays': 'none' } });
+  const m2 = off.dashboard().model();
+  assert.equal(m2.metrics.daily.find((d: any) => d.date === '2026-12-08').offDay, false);
+  if (new Date(Date.UTC(2026, 11, 1)).getHours() === 0) {
+    close(m2.metrics.planPerDay, 300 / 23, 'planPerDay without holidays');
+  }
+  assert.ok(m.forecast.daysLeft < m2.forecast.daysLeft);
+});
+
+test('streak: continues from the archived October cycle into November; best is stored', async (t) => {
+  const H = 3_600_000;
+  // October 2026, Mon–Fri without Mon 26 Oct (Nationalfeiertag): 10 per work day, at 12–13 UTC.
+  const history: { t: number; used: number }[] = [{ t: Date.UTC(2026, 9, 1) + 60_000, used: 0 }];
+  let used = 0;
+  for (let d = Date.UTC(2026, 9, 1); d < Date.UTC(2026, 10, 1); d += D) {
+    history.push({ t: d + 12 * H, used });
+    const wd = new Date(d).getUTCDay();
+    if (wd >= 1 && wd <= 5 && d !== Date.UTC(2026, 9, 26)) {
+      used += 10;
+    }
+    history.push({ t: d + 13 * H, used });
+  }
+  const last = {
+    entitlement: 300,
+    used,
+    remaining: 300 - used,
+    unlimited: false,
+    overagePermitted: false,
+    overageCount: 0,
+    resetDate: '2026-11-01T00:00:00.000Z',
+    unit: 'requests',
+    quotaId: 'premium_interactions',
+    plan: 'individual',
+    fetchedAt: Date.UTC(2026, 9, 31, 13),
+  };
+  // Tue 3 Nov, nothing used yet in November: Sun 1 Nov (Allerheiligen) is skipped, Mon 2 Nov counts.
+  const b = await boot(t, { now: Date.UTC(2026, 10, 3, 12), handler: () => json(BODIES.requests(300)), globalState: { lastSnapshot: last, history } });
+  const m = b.dashboard().model();
+  const october = new Date(Date.UTC(2026, 9, 1)).getDate() === 1 ? 21 : 22; // LA: the Wed 30 Sep 17:00 sliver
+  assert.deepEqual(b.ctx.globalState.get('streak'), { resetDate: '2026-11-01T00:00:00.000Z', days: october, unbroken: true });
+  assert.equal(m.metrics.streakDays, october + 1);
+  assert.equal(m.metrics.streakBest, october + 1);
+  assert.equal(m.metrics.streakTier, 4);
+  await settle(b.env);
+  assert.equal(b.ctx.globalState.get('streakBest'), october + 1);
+  assert.equal(m.review.cycles.length, 2, 'October archived');
 });
 
 test('refresh never stalls on an open notification (regression: 2 min interval, last update 2 h ago)', async (t) => {

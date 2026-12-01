@@ -46,8 +46,16 @@ function withTz<T>(tz: string, fn: () => T): T {
 
 // ------------------------------------------------------------------ reference
 
+/**
+ * Public holidays (local YYYY-MM-DD) of the scenario being checked: a
+ * hard-coded list from the Austrian calendar, independent of core/holidays.
+ */
+let REF_HOLIDAYS: ReadonlySet<string> = new Set();
+
 function localWork(t: number, wd: readonly number[]): boolean {
-  return wd.length === 0 || wd.includes(new Date(t).getDay());
+  const d = new Date(t);
+  const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return (wd.length === 0 || wd.includes(d.getDay())) && !REF_HOLIDAYS.has(iso);
 }
 
 /** Local midnight `offset` days after the local day of t. */
@@ -98,6 +106,8 @@ function refCycleStart(resetIso: string): number {
 }
 
 interface RefIn {
+  /** Austrian holidays on (with their dates for the reference). */
+  holidays?: string[];
   snap: QuotaSnapshot;
   history: HistoryPoint[];
   wd: number[];
@@ -223,6 +233,8 @@ function refMetrics(i: RefIn) {
   const buffer = snap.entitlement * Math.min(1, f.elapsed / f.total) - snap.used;
   const bufferDays = planPerDay > 0 ? buffer / planPerDay : 0;
   const daily: { date: string; used: number; offDay: boolean; estimated: boolean; exhausted: boolean }[] = [];
+  /** [start, end) of each local day of `daily`. */
+  const bounds: [number, number][] = [];
   for (let k = 0; ; k++) {
     const dayStart = new Date(s0.getFullYear(), s0.getMonth(), s0.getDate() + k).getTime();
     if (dayStart > now) {
@@ -232,24 +244,32 @@ function refMetrics(i: RefIn) {
     const from = Math.max(dayStart, c.start);
     const to = Math.min(next, now);
     const ld = new Date(dayStart);
+    bounds.push([dayStart, next]);
     daily.push({
       date: `${ld.getFullYear()}-${pad(ld.getMonth() + 1)}-${pad(ld.getDate())}`,
       used: Math.max(0, c.at(to) - c.at(from)),
-      offDay: wd.length > 0 && !wd.includes(ld.getDay()),
+      offDay: !localWork(dayStart, wd),
       estimated: to <= c.firstReal,
       exhausted: snap.entitlement > 0 && c.at(from) >= snap.entitlement - 1e-6,
     });
   }
+  // Streak (finished days, newest first): at the END of each day the
+  // cumulative usage must be within the cumulative plan (entitlement ×
+  // elapsed budget days / budget days of the cycle). Days off without usage
+  // are skipped; a day before the first data point ends it unless nothing
+  // had been used by then.
   let streak = 0;
+  const tol = 1e-6 * Math.max(1, snap.entitlement);
   for (let k = daily.length - 2; k >= 0; k--) {
-    const d = daily[k];
-    if (d.estimated || d.exhausted) {
+    const end = Math.min(bounds[k][1], reset);
+    const cumulative = c.at(end);
+    if (end <= c.firstReal && cumulative > tol) {
       break;
     }
-    if (d.offDay && d.used === 0) {
+    if (daily[k].offDay && cumulative - c.at(Math.max(bounds[k][0], c.start)) <= tol) {
       continue;
     }
-    if (d.used > planPerDay + 1e-9) {
+    if (cumulative > (snap.entitlement * refBudgetDays(c.start, end, wd)) / f.total + tol) {
       break;
     }
     streak++;
@@ -272,7 +292,6 @@ function refMetrics(i: RefIn) {
       demand = { estimate, overBy: estimate - snap.entitlement, exhaustedOn };
     }
   }
-  void reset;
   return { today, last7Days, cycleAverage, buffer, bufferDays, streak, daily, planPerDay, demand };
 }
 
@@ -405,6 +424,43 @@ function scenarios(): Scenario[] {
     name: 'overage',
     input: { snap: mkSnap(NOV_RESET, 300, 300, now, { overagePermitted: true, overageCount: 42 }), history: hist.map((p) => ({ t: p.t, used: Math.min(300, p.used) })), wd, reserve: 0, now },
   });
+  // Months with Austrian public holidays (days off): December 2026 and May 2026.
+  const HOLIDAY_MONTHS: [string, string[], [string, number][]][] = [
+    [
+      '2027-01-01T00:00:00.000Z',
+      ['2026-12-08', '2026-12-25', '2026-12-26', '2027-01-01'],
+      [
+        ['Tue Dec 8 12:00 (holiday)', Date.UTC(2026, 11, 8, 12)],
+        ['Wed Dec 23 15:00', Date.UTC(2026, 11, 23, 15)],
+        ['Thu Dec 31 20:00 (last day)', Date.UTC(2026, 11, 31, 20)],
+      ],
+    ],
+    [
+      '2026-06-01T00:00:00.000Z',
+      ['2026-05-01', '2026-05-14', '2026-05-25'],
+      [
+        ['Fri May 1 10:00 (holiday)', Date.UTC(2026, 4, 1, 10)],
+        ['Fri May 15 09:00', Date.UTC(2026, 4, 15, 9)],
+        ['Thu May 28 18:00', Date.UTC(2026, 4, 28, 18)],
+      ],
+    ],
+  ];
+  for (const [reset, hol, nows] of HOLIDAY_MONTHS) {
+    const start = refCycleStart(reset);
+    for (const [wdName, wd] of Object.entries(WORKDAY_SETS)) {
+      for (const [nowName, now] of nows) {
+        for (const perHour of [0, 1.5, 8]) {
+          for (const hist of ['none', 'hourly', 'daily17', 'lateInstall'] as HistKind[]) {
+            const f = (t: number) => trueUsage(start, t, wd, perHour, 300);
+            out.push({
+              name: `${reset.slice(0, 7)} AT holidays ${wdName} @ ${nowName} perHour=${perHour} hist=${hist}`,
+              input: { snap: mkSnap(reset, 300, f(now), now), history: mkHistory(hist, start, now, f), wd, reserve: 10, now, holidays: hol },
+            });
+          }
+        }
+      }
+    }
+  }
   out.push({ name: 'unlimited', input: { snap: mkSnap(NOV_RESET, 0, 0, now, { unlimited: true }), history: [], wd, reserve: 0, now } });
   return out;
 }
@@ -425,7 +481,8 @@ function close(actual: number | undefined, expected: number | undefined, what: s
 function checkScenario(s: Scenario, tz: string): void {
   const { snap, history, wd, reserve, now } = s.input;
   const label = `[${tz}] ${s.name}`;
-  const opts = { workDays: wd, reserve };
+  const opts = { workDays: wd, reserve, holidays: s.input.holidays ? ('AT' as const) : ('none' as const) };
+  REF_HOLIDAYS = new Set(s.input.holidays ?? []);
   const fc = computeForecast(snap, history, opts, now);
   const rf = refForecast(s.input);
   close(fc.daysLeft, rf.daysLeft, `${label} daysLeft`);
@@ -531,6 +588,7 @@ for (const tz of TZS) {
     withTz(tz, () => {
       const list = scenarios();
       assert.ok(list.length > 1000);
+      assert.ok(list.filter((x) => x.input.holidays).length >= 200, 'holiday scenarios');
       const failures: string[] = [];
       for (const s of list) {
         try {

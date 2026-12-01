@@ -7,14 +7,15 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 - Zeigt verbleibendes Kontingent, Verbrauch, Prozent oder Tagesbudget in der Statusleiste. Das Icon zeigt den Füllstand.
 - **Dashboard** (Klick auf die Statusleiste oder das Icon in der Activity Bar) mit 4 Tabs:
   - **Übersicht:** Tachometer, Heute, Tagesbudget, Tempo, Puffer, Prognose, Tagesdiagramm und ein Hinweis gegen Verfall
-  - **Verlauf:** woran du gearbeitet hast und wie lange (aktive Zeit und Verbrauch; ein Arbeitspaket endet mit deinem Commit – auch auf main/master – oder mit *Aufgabe abschließen*; Commits zum selben Ticket werden zusammengefasst), Monatsrückblick, Verbrauch pro Modell
+  - **Verlauf:** woran du gearbeitet hast und wie lange, automatisch wie bei WakaTime (aktive Zeit und Verbrauch pro Repository, Branch und Tag; main/master pro Tag, Feature-Branches über die Woche; dazu deine letzten Commit-Nachrichten; pausierbar), Monatsrückblick, Verbrauch pro Modell
   - **Tipps:** Spartipps passend zur aktuellen Lage
   - **Einstellungen:** Anzeige, Warnungen, Budget, Akzentfarbe, Statusleisten-Icon und -Farbe, Copilot-Schalter
 - **btw – Nebenfrage wie in Claude Code:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` öffnet ein schmales btw-Fenster neben dem Editor, auch während der Agent arbeitet. Eine Frage, eine Antwort, sofort. btw kennt den Kontext deiner laufenden Chat-Sitzung (aus dem lokalen Chat-Speicher von VS Code: letzte Runden inklusive dem, was der Agent getan hat), die nicht committeten Git-Änderungen, die zuletzt bearbeiteten Dateien und deinen Editor. Es antwortet mit dem Modell der Sitzung. Im Chat landet nichts, keine neue Sitzung, und `Esc` bringt dich zurück in den Chat. Alternativ im Chat selbst: `/btw deine Frage` (ab VS Code 1.110 beantwortet der Agent sie kurz und arbeitet danach weiter).
 - **Credits statt Requests:** Meldet GitHub AI-Credits (nutzungsbasierte Abrechnung), zeigt die Extension Credits an. Das ist einstellbar über `contingentWatcher.unit`.
 - **Bedarf (geschätzt):** wie viel dein Monat bei deinem Tempo gebraucht hätte, auch wenn das Kontingent schon leer ist, und wie viel pro Tag gereicht hätte.
 - **Hinweis gegen Verfall:** In der letzten Monatswoche meldet die Extension, wenn ein Teil des Kontingents voraussichtlich ungenutzt verfällt.
-- Berechnet ein **Tagesbudget** bis zum Reset, verteilt auf **deine Arbeitstage** (z. B. nur Mo, Di, Do bei Teilzeit) und optional mit Reserve.
+- Berechnet ein **Tagesbudget** bis zum Reset, verteilt auf **deine Arbeitstage** (z. B. nur Mo, Di, Do bei Teilzeit) ohne **österreichische Feiertage** (abschaltbar) und optional mit Reserve.
+- **Serie:** zählt die Arbeitstage, an denen dein Gesamtverbrauch im Plan lag (Gespartes später aufbrauchen ist erlaubt), auch über Monatsgrenzen hinweg.
 - Prognostiziert dein Tempo und zeigt, an welchem Tag das Kontingent bei gleichem Verbrauch leer wäre.
 - Warnt bei Schwellenwerten (z. B. 50/75/90/100 %) und bei zu hohem Tempo.
 - Gibt Spartipps und bringt eine Walkthrough für den Einstieg mit.
@@ -39,15 +40,15 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 | `contingentWatcher.warnings.thresholds` | `[50, 75, 90, 100]` | Prozentwerte, bei denen gewarnt wird. |
 | `contingentWatcher.warnings.paceWarning` | `true` | Warnung, wenn das Kontingent vor dem Reset leer wäre. |
 | `contingentWatcher.budget.workDays` | `mon…fri` | Deine Arbeitstage, z. B. `["mon","tue","thu"]`. Das Kontingent wird nur auf diese Tage verteilt. |
+| `contingentWatcher.budget.holidays` | `AT` | Feiertage als freie Tage: `AT` (Österreich, für jedes Jahr berechnet) oder `none`. |
 | `contingentWatcher.budget.reserve` | `0` | Reserve, die nicht ins Tagesbudget eingeht. |
 | `contingentWatcher.tips.enabled` | `true` | Spartipp im Tooltip anzeigen. |
 | `contingentWatcher.appearance.accentColor` | `auto` | Akzentfarbe des Tachometers (`teal`, `violet`, `blue`, `green`, `orange`, `pink` oder `#hex`). |
 | `contingentWatcher.statusBar.icon` | `gauge` | Icon-Stil: `gauge`, `battery`, `ring`, `bars`, `none`. |
 | `contingentWatcher.statusBar.color` | `auto` | Farbe des Statusleisten-Eintrags (Vorlage oder `#hex`). |
 | `contingentWatcher.warnings.surplusHint` | `true` | Hinweis, wenn Kontingent ungenutzt verfallen würde. |
-| `contingentWatcher.activity.enabled` | `true` | Aktive Zeit und Verbrauch pro Arbeitspaket (bis zum nächsten eigenen Commit) aufzeichnen (nur lokal). |
-| `contingentWatcher.activity.ticketPattern` | Jira, `#123`, `AB#123` | Regex für Ticket-IDs in Commit-Nachricht und Branch-Name. |
-| `contingentWatcher.activity.ticketUrl` | leer | Link-Vorlage, z. B. `https://jira.example.com/browse/{id}`. |
+| `contingentWatcher.activity.enabled` | `true` | Aktive Zeit und Verbrauch pro Repository, Branch und Tag aufzeichnen (nur lokal, 5 Minuten Leerlauf-Grenze). |
+| `contingentWatcher.activity.paused` | `false` | Aufzeichnung vorübergehend pausieren. |
 | `contingentWatcher.unit` | `auto` | Anzeige: `auto` (Credits, wenn vorhanden), `credits` oder `requests`. |
 | `contingentWatcher.btw.includeChat` | `true` | btw darf die aktuelle Chat-Sitzung lesen (lokaler Chat-Speicher von VS Code). |
 
@@ -61,6 +62,7 @@ VS-Code-Erweiterung, die dein GitHub-Copilot-Kontingent (Premium-Anfragen oder A
 | `Copilot Contingent: Einstellungen öffnen` | Öffnet die Einstellungen der Erweiterung. |
 | `Copilot Contingent: Mit GitHub anmelden` | Anmeldung anstoßen. |
 | `Copilot Contingent: Warnungen für 24 Stunden stummschalten` | Snooze. |
+| `Copilot Contingent: Aktivitätsaufzeichnung pausieren/fortsetzen` | Verlauf pausieren oder fortsetzen. |
 
 ## Verbrauch pro Modell (optional)
 

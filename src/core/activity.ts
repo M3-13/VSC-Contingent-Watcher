@@ -157,11 +157,12 @@ export function addActiveTime(state: ActivityState, key: ActivityKey | undefined
   return addTo(state, key, now, deltaMs, 0);
 }
 
-/** The repo/branch with activity within USAGE_WINDOW_MS before now (most recent first). */
+/** The repo/branch with editor activity within USAGE_WINDOW_MS before now (the most recent one). */
 export function recentKey(state: ActivityState, now: number): ActivityKey | undefined {
   let best: Bucket | undefined;
   for (const b of state.buckets) {
-    if (b.lastActive <= now && now - b.lastActive <= USAGE_WINDOW_MS && (!best || b.lastActive > best.lastActive)) {
+    // Only buckets with editor time count as "active" (not ones that only received usage).
+    if (b.activeMs > 0 && b.lastActive <= now && now - b.lastActive <= USAGE_WINDOW_MS && (!best || b.lastActive > best.lastActive)) {
       best = b;
     }
   }
