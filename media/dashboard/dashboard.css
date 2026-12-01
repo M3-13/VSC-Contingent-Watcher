@@ -528,7 +528,7 @@ button { font: inherit; color: inherit; }
 .tile-label .i { width: 12px; height: 12px; opacity: 0.85; }
 .tile-label .streak-sym { flex: none; }
 
-/* Streak symbol: the AI sparkle, evolving with the streak. Colours only, no transforms. */
+/* Streak symbol: the AI sparkle, evolving with the streak. Only SVG parts animate, never text. */
 .tile-streak { position: relative; }
 .tile-badge { position: absolute; top: 0; bottom: 0; right: 10px; display: flex; align-items: center; pointer-events: none; }
 .tile-streak .tile-value,
@@ -548,10 +548,63 @@ button { font: inherit; color: inherit; }
 .streak-sym .ss2 { stop-color: var(--purple); }
 .tier-5 .s-ring { stroke: color-mix(in srgb, var(--purple) 45%, transparent); }
 .tier-5 .s-glow { fill: color-mix(in srgb, var(--purple) 12%, var(--card-bg)); }
-/* One gentle shine when the tier goes up (disabled with reduced motion). */
-.streak-sym.shine .s-glow { animation: streak-shine 1.6s ease-out 1; }
-@keyframes streak-shine {
-  0% { fill: color-mix(in srgb, var(--s-c) 55%, transparent); }
+.tier-1 .s-glow { fill: color-mix(in srgb, var(--s-c) 16%, transparent); }
+.streak-sym .s-spark { fill: color-mix(in srgb, var(--s-c) 85%, var(--fg)); opacity: 0; }
+.tile-streak:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+/* ---- streak animation (CSS only, at most 3 animated parts per tier) */
+.streak-sym .s-core,
+.streak-sym .s-pulse,
+.streak-sym .s-spark,
+.streak-sym .s-rays,
+.streak-sym .s-ray { transform-box: fill-box; transform-origin: center; }
+.streak-sym .s-orbit { transform-box: view-box; transform-origin: 12px 12px; }
+/* 1 breathing: the glow */
+.anim-breathe .s-breath { animation: s-breathe 3.2s ease-in-out infinite; }
+/* 2 twinkle: the core */
+.anim-twinkle .s-core { animation: s-twinkle 2.6s ease-in-out infinite; }
+/* 3 pulse ring + subtle twinkle */
+.anim-pulse .s-pulse { animation: s-pulse 3s ease-out infinite; }
+.anim-pulse .s-core { animation: s-twinkle-soft 3s ease-in-out infinite; }
+/* 4 radiance: slowly turning rays + twinkle */
+.anim-radiance .s-rays { transform-box: view-box; transform-origin: 12px 12px; animation: s-spin 14s linear infinite; }
+.anim-radiance .s-core { animation: s-twinkle-soft 2.6s ease-in-out infinite; }
+/* 5 gem: highlight sweep, orbiting stars, gentle shimmer */
+.anim-gem .s-sweep { animation: s-sweep 4s ease-in-out infinite; }
+.anim-gem .s-orbit { animation: s-spin 9s linear infinite; }
+.anim-gem .s-shimmer { animation: s-shimmer 4s ease-in-out infinite alternate; }
+/* Inline label icon: static, very slow twinkle from tier 4 */
+.anim-slow .s-core { animation: s-twinkle-soft 7s ease-in-out infinite; }
+/* Level-up: one burst (core pop, rays pop, sparks fly out) */
+.streak-sym.levelup { transform-origin: center; animation: s-pop 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) 1; }
+.levelup .s-ray { animation: s-raypop 0.9s ease-out 1; }
+.levelup .s-spark { animation: s-fly 0.9s ease-out 1 both; }
+.levelup .s-spark:nth-child(1) { --dx: 11px; --dy: -2px; }
+.levelup .s-spark:nth-child(2) { --dx: 5px; --dy: 10px; }
+.levelup .s-spark:nth-child(3) { --dx: -6px; --dy: 9px; }
+.levelup .s-spark:nth-child(4) { --dx: -11px; --dy: -1px; }
+.levelup .s-spark:nth-child(5) { --dx: -4px; --dy: -11px; }
+.levelup .s-spark:nth-child(6) { --dx: 6px; --dy: -10px; }
+/* Hover / focus on the tile: one quick twinkle */
+.tile-streak:hover .tile-badge .s-core,
+.tile-streak:focus-visible .tile-badge .s-core { animation: s-twinkle-once 0.6s ease-out 1; }
+/* Hidden view: pause everything */
+.anim-paused .streak-sym * { animation-play-state: paused !important; }
+
+@keyframes s-breathe { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes s-twinkle { 0%, 100% { transform: scale(0.92) rotate(-6deg); } 50% { transform: scale(1.04) rotate(6deg); } }
+@keyframes s-twinkle-soft { 0%, 100% { transform: scale(0.96) rotate(-3deg); } 50% { transform: scale(1.02) rotate(3deg); } }
+@keyframes s-twinkle-once { 40% { transform: scale(1.12) rotate(8deg); } }
+@keyframes s-pulse { 0% { transform: scale(1); opacity: 0.9; } 70%, 100% { transform: scale(1.25); opacity: 0; } }
+@keyframes s-spin { to { transform: rotate(360deg); } }
+@keyframes s-sweep { 0% { transform: translateX(0); } 35%, 100% { transform: translateX(34px); } }
+@keyframes s-shimmer { from { filter: brightness(1) saturate(1); } to { filter: brightness(1.15) saturate(1.2) hue-rotate(-12deg); } }
+@keyframes s-pop { 0% { transform: scale(1); } 35% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes s-raypop { 0% { opacity: 0; transform: scale(0.6); } 40% { opacity: 1; transform: scale(1.2); } 100% { transform: scale(1); } }
+@keyframes s-fly {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1); }
 }
 .tile-label span { overflow: hidden; text-overflow: ellipsis; }
 .tile-value {

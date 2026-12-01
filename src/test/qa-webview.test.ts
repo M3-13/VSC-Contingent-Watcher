@@ -91,9 +91,9 @@ async function getBrowser(): Promise<any> {
 }
 test.after(async () => browser?.close());
 
-async function render(model: any, tz = 'UTC', locale = 'en-US') {
+async function render(model: any, tz = 'UTC', locale = 'en-US', reducedMotion: 'reduce' | 'no-preference' = 'no-preference') {
   const b = await getBrowser();
-  const ctx = await b.newContext({ timezoneId: tz, locale, viewport: { width: 420, height: 1400 } });
+  const ctx = await b.newContext({ timezoneId: tz, locale, viewport: { width: 420, height: 1400 }, reducedMotion });
   const p = await ctx.newPage();
   p.setDefaultTimeout(5000);
   const errors: string[] = [];
@@ -192,6 +192,40 @@ test('webview: German credits account renders German labels and the credits unit
   assert.match(body, /Tagesbudget/);
   assert.match(await v.text('.reset'), / · noch \d+ Arbeitstage? · /);
   assert.deepEqual(v.errors, []);
+});
+
+test('webview: streak symbol animates per tier; reduced motion keeps it static', { skip }, async (t) => {
+  const base = await makeModel(t, 'UTC', 'en', BODIES.requests(120));
+  const expected = ['', 'anim-breathe', 'anim-twinkle', 'anim-pulse', 'anim-radiance', 'anim-gem'];
+  for (const [tier, cls] of expected.entries()) {
+    const model = { ...base, metrics: { ...base.metrics, streakTier: tier } };
+    const v = await render(model);
+    const big = await v.p.getAttribute('.tile-badge .streak-sym', 'class');
+    assert.match(big, new RegExp(`tier-${tier}`));
+    for (const other of expected.filter((c) => c && c !== cls)) {
+      assert.ok(!big.includes(other), `tier ${tier}: unexpected ${other}`);
+    }
+    if (cls) {
+      assert.ok(big.includes(cls), `tier ${tier}: ${big}`);
+      // Only parts of the SVG animate, never text.
+      const targets = await v.p.evaluate(() =>
+        (globalThis as any).document.getAnimations().map((a: any) => (a.effect.target.closest('.streak-sym') ? 'svg' : a.effect.target.tagName)),
+      );
+      assert.ok(targets.includes('svg'), `tier ${tier}: no running animation`);
+    } else {
+      const n = await v.p.evaluate(() => (globalThis as any).document.getAnimations().filter((a: any) => a.effect.target.closest('.streak-sym')).length);
+      assert.equal(n, 0, 'tier 0 is static');
+    }
+    const small = await v.p.getAttribute('.tile-label .streak-sym', 'class');
+    assert.equal(small.includes('anim-slow'), tier >= 4, `small icon tier ${tier}: ${small}`);
+    assert.deepEqual(v.errors, []);
+    await v.close();
+  }
+  const reduced = await render({ ...base, metrics: { ...base.metrics, streakTier: 5 } }, 'UTC', 'en-US', 'reduce');
+  t.after(() => reduced.close());
+  assert.doesNotMatch(await reduced.p.getAttribute('.tile-badge .streak-sym', 'class'), /anim-/);
+  const running = await reduced.p.evaluate(() => (globalThis as any).document.getAnimations().filter((a: any) => a.effect.target.closest('.streak-sym')).length);
+  assert.equal(running, 0, 'reduced motion: static');
 });
 
 test(
