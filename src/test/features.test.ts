@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addActiveTime, addUsage, closeWithCommit, compileTicketPattern, emptyState } from '../core/activity';
+import { addActiveTime, addUsage, buildActivity, emptyState, noteCommit } from '../core/activity';
 import { fillLevel, iconFor, resolveColor } from '../core/appearance';
 import { parseModelUsage } from '../core/billing';
 import { addCycle, summarizeCycle } from '../core/cycles';
@@ -62,28 +62,27 @@ test('cycles: summary has peak day and active days; addCycle dedupes and sorts',
   assert.equal(list[0].used, 151);
 });
 
-test('activity: time accumulates per repo+branch until a commit closes the unit (also on main)', () => {
+test('activity: time accumulates per repo + branch + day; commits are only noted, nothing is closed', () => {
   const t0 = new Date(2026, 10, 20, 10).getTime();
   const main = { repo: 'app', branch: 'main' };
   let s = addActiveTime(emptyState(), main, t0, 30_000);
+  s = addActiveTime(s, main, t0 + 60_000, 30_000);
   s = addActiveTime(s, main, t0 + DAY, 30_000);
   s = addActiveTime(s, { repo: 'app', branch: 'feature/login' }, t0, 30_000);
-  assert.equal(s.open.length, 2);
-  assert.equal(s.open.find((o) => o.branch === 'main')!.activeMs, 60_000);
-  s = closeWithCommit(s, main, { hash: 'b', message: 'Add login form', parents: ['a'] }, t0 + DAY);
-  assert.equal(s.units.length, 1);
-  assert.equal(s.units[0].activeMs, 60_000);
-  assert.equal(s.open.length, 1, 'feature branch unit stays open');
-  assert.ok(compileTicketPattern(undefined).test('PROJ-1'));
+  assert.equal(s.buckets.length, 3);
+  assert.equal(s.buckets.find((b) => b.branch === 'main' && b.lastActive === t0 + 60_000)!.activeMs, 60_000);
+  s = noteCommit(s, main, { hash: 'b', message: 'Add login form' }, t0 + DAY);
+  assert.equal(s.buckets.length, 3, 'a commit does not end anything');
+  assert.deepEqual(buildActivity(s, t0 + DAY).week.find((w) => w.branch === 'feature/login')?.activeMinutes, 1);
 });
 
 test('activity: usage attribution only for positive amounts', () => {
   const t0 = new Date(2026, 10, 20, 10).getTime();
   const key = { repo: 'app', branch: 'feature/x' };
-  let s = addUsage(emptyState(), key, t0, 3);
-  s = addUsage(s, key, t0, 0);
-  s = addUsage(s, key, t0, -2);
-  assert.equal(s.open[0].used, 3);
+  let s = addUsage(emptyState(), t0, 3, key);
+  s = addUsage(s, t0, 0, key);
+  s = addUsage(s, t0, -2, key);
+  assert.equal(s.buckets[0].used, 3);
 });
 
 test('billing: aggregates usage per model, tolerant to field names', () => {

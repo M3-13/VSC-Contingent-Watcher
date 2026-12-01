@@ -72,20 +72,31 @@ test('daily buckets cover the cycle, flag estimated days and sum to used', () =>
   assert.ok(m.daily.length >= 10 && m.daily.length <= 11);
 });
 
-test('streak counts finished days within plan until an over-plan day', () => {
+test('streak: cumulative usage within the cumulative plan; spending saved budget later keeps it', () => {
+  // All days, plan 10/day. Estimated before the first point (0 used then, so known).
   const now = Date.UTC(2026, 10, 10, 12);
-  // Plan is 10/day. Days 1..5 heavy (estimated), then real data with 5/day.
-  const base = Date.UTC(2026, 10, 6, 0, 30);
   const history = [
-    { t: base, used: 100 },
-    { t: base + 1 * DAY, used: 105 },
-    { t: base + 2 * DAY, used: 110 },
-    { t: base + 3 * DAY, used: 115 },
-    { t: base + 4 * DAY, used: 120 },
+    { t: Date.UTC(2026, 10, 1, 0, 30), used: 0 },
+    { t: Date.UTC(2026, 10, 6), used: 20 }, // 5 days at 4/day: saved 30
+    { t: Date.UTC(2026, 10, 7), used: 55 }, // spends 35 on Nov 6: cumulative 55 <= 60 → still fine
+    { t: Date.UTC(2026, 10, 8), used: 75 }, // 75 > 70 → over plan on Nov 7
+    { t: Date.UTC(2026, 10, 9), used: 78 }, // 78 <= 80
+    { t: Date.UTC(2026, 10, 10), used: 80 }, // 80 <= 90
   ];
-  const m = computeMetrics(snap(122, now), history, opts, now);
-  assert.ok(m.streakDays >= 2, `streak ${m.streakDays}`);
-  assert.ok(m.streakDays <= 4);
+  const prev = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    const m = computeMetrics(snap(81, now), history, opts, now);
+    assert.equal(m.streakDays, 2, 'Nov 8 and 9; Nov 7 broke it');
+    const before = computeMetrics(snap(55, Date.UTC(2026, 10, 7, 12)), history.slice(0, 3), opts, Date.UTC(2026, 10, 7, 12));
+    assert.equal(before.streakDays, 6, 'Nov 1–6, incl. spending 35 on Nov 6');
+  } finally {
+    if (prev === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = prev;
+    }
+  }
 });
 
 test('compaction keeps recent points and thins old ones to one per hour', () => {

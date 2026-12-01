@@ -215,13 +215,8 @@
         "category": "Copilot Contingent"
       },
       {
-        "command": "contingentWatcher.startTask",
-        "title": "%cmd.startTask%",
-        "category": "Copilot Contingent"
-      },
-      {
-        "command": "contingentWatcher.finishTask",
-        "title": "%cmd.finishTask%",
+        "command": "contingentWatcher.toggleTrackingPause",
+        "title": "%cmd.toggleTrackingPause%",
         "category": "Copilot Contingent"
       },
       {
@@ -367,6 +362,19 @@
           "markdownDescription": "%cfg.countWeekends%",
           "markdownDeprecationMessage": "%cfg.countWeekends.deprecated%"
         },
+        "contingentWatcher.budget.holidays": {
+          "type": "string",
+          "enum": [
+            "none",
+            "AT"
+          ],
+          "enumDescriptions": [
+            "%cfg.holidays.none%",
+            "%cfg.holidays.AT%"
+          ],
+          "default": "AT",
+          "markdownDescription": "%cfg.holidays%"
+        },
         "contingentWatcher.budget.reserve": {
           "type": "number",
           "default": 0,
@@ -439,16 +447,15 @@
           "default": true,
           "markdownDescription": "%cfg.activity%"
         },
-        "contingentWatcher.activity.ticketPattern": {
-          "type": "string",
-          "default": "\\bAB#\\d+\\b|\\b(?!(?:UTF|SHA|ISO|RFC|CVE|HTTP)-)[A-Z][A-Z0-9]+-\\d+\\b|(?<![\\w#&])#\\d+\\b",
-          "markdownDescription": "%cfg.activityTicketPattern%"
+        "contingentWatcher.usageReport.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%cfg.usageReport%"
         },
-        "contingentWatcher.activity.ticketUrl": {
-          "type": "string",
-          "default": "",
-          "pattern": "^(https?://\\S*)?$",
-          "markdownDescription": "%cfg.activityTicketUrl%"
+        "contingentWatcher.activity.paused": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "%cfg.activityPaused%"
         },
         "contingentWatcher.unit": {
           "type": "string",

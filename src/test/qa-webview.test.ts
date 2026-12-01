@@ -30,7 +30,15 @@ function loadPlaywright(): any {
   }
 }
 
-async function makeModel(t: TestContext, tz: string, locale: string, body: unknown, wd = ['mon', 'tue', 'thu'], perDay = 15): Promise<any> {
+async function makeModel(
+  t: TestContext,
+  tz: string,
+  locale: string,
+  body: unknown,
+  wd = ['mon', 'tue', 'thu'],
+  perDay = 15,
+  globalState: Record<string, unknown> = {},
+): Promise<any> {
   const prevTz = process.env.TZ;
   process.env.TZ = tz;
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
@@ -51,6 +59,9 @@ async function makeModel(t: TestContext, tz: string, locale: string, body: unkno
     history.push({ t: x, used });
   }
   await ctx.globalState.update('history', history);
+  for (const [k, v] of Object.entries(globalState)) {
+    await ctx.globalState.update(k, v);
+  }
   ext.activate(ctx);
   for (let i = 0; i < 50; i++) {
     await new Promise((r) => setImmediate(r));
@@ -123,11 +134,13 @@ test('webview: overview shows the extension values for Mon/Tue/Thu (UTC)', { ski
   assert.equal(await v.text('.gauge-value'), '120');
   assert.equal(await v.text('.gauge-unit'), 'left of 300 requests');
   const tiles = await v.tiles();
-  // (120 − 20 reserve) / 1.5 days left (Thu ½ + Mon 30).
-  assert.equal(tiles['Daily budget'].value, '66.7/day');
-  assert.match(tiles['Daily budget'].sub, /1\.5 budget days left/);
+  // (120 − 20 reserve) / 1.5 days left (Thu ½ + Mon 30): no own tile, shown under "Today".
+  assert.equal(tiles['Daily budget'], undefined);
+  assert.match(tiles['Today'].sub, /of 66\.7 budget/);
   assert.equal(tiles['Today'].value, String(Math.round(model.metrics.today * 10) / 10));
-  assert.equal(Object.keys(tiles).length, 6);
+  assert.equal(Object.keys(tiles).length, 5);
+  // Reset line: calendar days, work days left (today counts), date.
+  assert.match(await v.text('.reset'), /^Resets in 5 days · 2 work days left · Dec 1$/);
   // Chart: 26 days so far + 4 until reset, off days = not Mon/Tue/Thu.
   const cols = await v.chartCols();
   assert.equal(cols.length, 30);
@@ -159,7 +172,9 @@ test('webview: work-day chips reflect and post the setting; last day cannot be r
     els.map((e) => [e.getAttribute('data-k'), e.getAttribute('data-set'), e.getAttribute('aria-checked')]),
   )) {
     await v.p.click(`[data-k="${k}"]`);
-    assert.deepEqual(await v.posted(), [{ type: 'setSetting', key, value: on !== 'true' }], String(k));
+    // The holidays switch stores a region code instead of a boolean.
+    const value = key === 'holidays' ? (on !== 'true' ? 'AT' : 'none') : on !== 'true';
+    assert.deepEqual(await v.posted(), [{ type: 'setSetting', key, value }], String(k));
   }
   assert.deepEqual(v.errors, []);
 });
@@ -175,6 +190,7 @@ test('webview: German credits account renders German labels and the credits unit
     assert.ok(!body.includes(english), `"${english}" on the German overview`);
   }
   assert.match(body, /Tagesbudget/);
+  assert.match(await v.text('.reset'), / · noch \d+ Arbeitstage? · /);
   assert.deepEqual(v.errors, []);
 });
 
@@ -202,3 +218,137 @@ test(
     assert.match(cols[cols.length - 1], /empty/i, cols[cols.length - 1]);
   },
 );
+
+// ------------------------------------------------------------------ usage report
+
+const H = 3_600_000;
+/** Usage records as the extension stores them (local dates for UTC, NOW = Thu 26 Nov 12:00). */
+function usageRecords(): unknown[] {
+  const r = (d: string, s: string, t: string, m: string, u: number, a: number) => ({ d, s, t, m, u, n: 'requests', a });
+  return [
+    r('2026-11-26', 'a', 'Usage report like /usage for Copilot sessions', 'Claude Sonnet 4.5', 9, NOW - H),
+    r('2026-11-26', 'b', 'Fix flaky webview test in CI', 'GPT-5', 4, NOW - 2 * H),
+    r('2026-11-26', 'b', 'Fix flaky webview test in CI', 'Claude Sonnet 4.5', 1, NOW - 2 * H),
+    r('2026-11-26', 'c', 'Austrian public holidays as days off', 'Gemini 2.5 Pro', 3, NOW - 3 * H),
+    r('2026-11-26', '', '', '', 2, NOW - 30 * 60_000),
+    r('2026-11-25', 'd', 'Streak symbol with five tiers', 'Claude Sonnet 4.5', 12, NOW - 26 * H),
+    r('2026-11-24', 'e', 'Dark theme screenshots', 'GPT-5', 6, NOW - 50 * H),
+    r('2026-11-23', 'f', 'README in German', 'GPT-5', 3, NOW - 74 * H),
+    r('2026-11-23', 'g', 'Explain the billing API', 'o4-mini', 1, NOW - 75 * H),
+    r('2026-11-20', 'h', 'Cycle archive refactor', 'Claude Sonnet 4.5', 2, NOW - 6 * 24 * H),
+    r('2026-11-05', 'i', 'Initial dashboard tabs', 'Claude Sonnet 4.5', 20, NOW - 21 * 24 * H),
+  ];
+}
+
+test('webview: History usage card switches Today / 7 days / Month locally, top 5 sessions, show all', { skip }, async (t) => {
+  const model = await makeModel(t, 'UTC', 'en', BODIES.requests(120), undefined, undefined, { usageRecords: usageRecords() });
+  assert.equal(model.usage.periods.today.total, 19);
+  const v = await render(model);
+  t.after(() => v.close());
+  await v.posted();
+  await v.p.click('[data-k="tab-history"]');
+  const card = v.p.locator('.use-card');
+  assert.equal(await card.locator('.use-total').innerText(), '19 requests');
+  assert.equal(await card.locator('[aria-checked="true"]').innerText(), 'Today');
+  assert.deepEqual(await card.locator('.use-title').allInnerTexts(), [
+    'Usage report like /usage for Copilot sessions',
+    'Fix flaky webview test in CI',
+    'Austrian public holidays as days off',
+  ]);
+  assert.deepEqual(await card.locator('.use-model').allInnerTexts(), ['Claude Sonnet 4.5', 'GPT-5 +1', 'Gemini 2.5 Pro']);
+  // By model incl. the outside-chat bucket, estimated note (no billing token).
+  assert.deepEqual(await card.locator('.mod-name').allInnerTexts(), ['Claude Sonnet 4.5', 'GPT-5', 'Gemini 2.5 Pro', 'Outside chat']);
+  assert.match(await card.locator('.use-note').innerText(), /Estimated from your local chat history/);
+
+  await v.p.click('[data-k="use-week"]');
+  assert.equal(await v.p.locator('.use-total').innerText(), '43 requests');
+  assert.equal(await v.p.locator('.use-title').count(), 5);
+  await v.p.click('[data-k="use-all"]');
+  assert.equal(await v.p.locator('.use-title').count(), 8);
+  assert.equal(await v.p.locator('.use-title').first().innerText(), 'Streak symbol with five tiers');
+
+  await v.p.click('[data-k="use-month"]');
+  assert.equal(await v.p.locator('.use-total').innerText(), '63 requests');
+  assert.equal(await v.p.locator('.use-title').count(), 5, '"show all" resets with the period');
+  // Switching periods is local: nothing is posted to the extension.
+  assert.deepEqual(await v.posted(), []);
+  assert.deepEqual(v.errors, []);
+});
+
+test('webview: usage card shows GitHub billing per model for the month, German labels, off state', { skip }, async (t) => {
+  const model = await makeModel(t, 'UTC', 'de', BODIES.requests(120), undefined, undefined, { usageRecords: usageRecords() });
+  model.models = {
+    state: 'ok',
+    items: [
+      { model: 'Claude Sonnet 4.5', quantity: 30, share: 0.75 },
+      { model: 'GPT-5', quantity: 10, share: 0.25 },
+    ],
+    periodLabel: 'November 2026',
+  };
+  const v = await render(model, 'UTC', 'de-DE');
+  t.after(() => v.close());
+  await v.p.click('[data-k="tab-history"]');
+  assert.match(await v.text('#use-title'), /Verbrauch/i);
+  assert.deepEqual(await v.p.locator('.use-seg [role="radio"]').allInnerTexts(), ['Heute', '7 Tage', 'Monat']);
+  assert.match(await v.text('.use-card'), /Außerhalb des Chats/);
+  await v.p.click('[data-k="use-month"]');
+  assert.deepEqual(await v.p.locator('.use-card .mod-name').allInnerTexts(), ['Claude Sonnet 4.5', 'GPT-5']);
+  assert.equal(await v.text('.use-note'), 'GitHub-Abrechnung · November 2026');
+  // Turned off: one button that turns it on.
+  model.usage.enabled = false;
+  await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), model);
+  await v.posted();
+  await v.p.click('[data-k="use-on"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'usageReport', value: true }]);
+  assert.deepEqual(v.errors, []);
+});
+
+// ------------------------------------------------------------------ preview screenshots
+
+/** VS Code "Dark Modern" theme colours for the preview screenshots. */
+const DARK = `html{--vscode-font-family:Inter,system-ui,sans-serif;--vscode-font-size:13px;--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;
+--vscode-sideBar-background:#181818;--vscode-editor-background:#1f1f1f;--vscode-widget-border:#313131;--vscode-focusBorder:#0078d4;
+--vscode-button-background:#0078d4;--vscode-button-foreground:#ffffff;--vscode-button-hoverBackground:#026ec1;--vscode-button-secondaryBackground:#313131;
+--vscode-button-secondaryForeground:#cccccc;--vscode-button-secondaryHoverBackground:#3c3c3c;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;
+--vscode-input-border:#3c3c3c;--vscode-textLink-foreground:#4daafc;--vscode-charts-blue:#3794ff;--vscode-charts-green:#89d185;--vscode-charts-yellow:#cca700;
+--vscode-charts-red:#f14c4c;--vscode-charts-orange:#d18616;--vscode-charts-purple:#b180d7;--vscode-panelTitle-activeBorder:#0078d4;
+--vscode-toolbar-hoverBackground:#5a5d5e50}body{background:#181818}`;
+
+/** Regenerates media/dashboard/preview-*.png (run with QA_SCREENSHOTS=1; dark, 320 px, 2x). */
+test('preview screenshots', { skip: pw && process.env.QA_SCREENSHOTS ? false : 'set QA_SCREENSHOTS=1' }, async (t) => {
+  const shoot = async (model: any, tab: string, file: string) => {
+    const b = await getBrowser();
+    const ctx = await b.newContext({ timezoneId: 'UTC', locale: 'en-US', viewport: { width: 320, height: 800 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+    const p = await ctx.newPage();
+    await p.clock.install({ time: new Date(NOW) });
+    const css = fs.readFileSync(path.join(ROOT, 'media/dashboard/dashboard.css'), 'utf8');
+    const js = fs.readFileSync(path.join(ROOT, 'media/dashboard/dashboard.js'), 'utf8');
+    await p.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}${DARK}</style></head><body class="vscode-dark" data-icon-font="">
+      <main id="app"></main><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>({tab:'${tab}',introDone:true}),setState:()=>{}});</script>
+      <script>${js}</script></body></html>`);
+    await p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), model);
+    await p.waitForTimeout(700);
+    await p.screenshot({ path: path.join(ROOT, 'media/dashboard', file), fullPage: true });
+    await ctx.close();
+  };
+  const day = (n: number) => new Date(NOW - n * D).toISOString().slice(0, 10);
+  const bucket = (n: number, branch: string, min: number, used: number) => ({ repo: 'contingent-watcher', branch, day: day(n), activeMs: min * 60_000, used, lastActive: NOW - n * D - H });
+  const activity = {
+    version: 3,
+    buckets: [
+      bucket(0, 'feature/usage-report', 134, 19),
+      bucket(1, 'feature/usage-report', 170, 12),
+      bucket(2, 'fix/holiday-calendar', 140, 6),
+      bucket(3, 'main', 70, 4),
+      bucket(6, 'docs/readme', 60, 2),
+    ],
+    commits: [],
+    heads: {},
+  };
+  const model = await makeModel(t, 'UTC', 'en', BODIES.requests(110), ['mon', 'tue', 'wed', 'thu', 'fri'], 10, { usageRecords: usageRecords(), activity });
+  model.quota.fetchedAt = NOW - 4 * 60_000;
+  await shoot(model, 'history', 'preview-history.png');
+  for (const style of ['gauge', 'battery', 'ring', 'bars']) {
+    await shoot({ ...model, settings: { ...model.settings, statusBarIcon: style } }, 'overview', `preview-overview-${style}.png`);
+  }
+});

@@ -399,6 +399,7 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
       getConfiguration,
       onDidChangeConfiguration: configChange.event,
       onDidChangeTextDocument: new EventEmitter<any>().event,
+      onDidSaveTextDocument: new EventEmitter<any>().event,
       workspaceFolders: undefined,
       textDocuments: [],
       openTextDocument: async () => {

@@ -34,12 +34,20 @@
     tab: TABS.includes(saved.tab) ? saved.tab : 'overview',
     /** Scroll position per tab. @type {Record<string, number>} */
     scroll: saved.scroll && typeof saved.scroll === 'object' ? saved.scroll : {},
+    /** Last streak tier seen (for the one-time shine when it goes up). @type {number | undefined} */
+    streakTier: typeof saved.streakTier === 'number' ? saved.streakTier : undefined,
+    /** Expanded "this week" rows and whether all rows are shown. */
+    weekOpen: new Set(),
+    weekAll: false,
+    /** Usage report period and whether all top sessions are shown. */
+    usagePeriod: ['today', 'week', 'month'].includes(saved.usagePeriod) ? saved.usagePeriod : 'today',
+    usageAll: false,
   };
   /** The intro animation plays once per webview, never again after a re-creation. */
   let introPending = !saved.introDone && !saved.model;
 
   function persist() {
-    safe(() => vscode.setState({ tab: ui.tab, scroll: ui.scroll, introDone: !introPending, model: model && model.state === 'ok' ? model : undefined }));
+    safe(() => vscode.setState({ tab: ui.tab, scroll: ui.scroll, streakTier: ui.streakTier, usagePeriod: ui.usagePeriod, introDone: !introPending, model: model && model.state === 'ok' ? model : undefined }));
   }
 
   /** Mirrors ACCENT_PRESETS in src/core/appearance.ts. */
@@ -157,7 +165,8 @@
     return f.format(-Math.round(diff / 86400), 'day');
   }
 
-  function resetText(iso) {
+  /** "Resets in 7 days · 5 work days left · Dec 1"; daysLeft = budget days left incl. today. */
+  function resetText(iso, daysLeft) {
     const reset = new Date(iso);
     const f = rtf();
     const hours = (reset.getTime() - Date.now()) / 3600000;
@@ -170,7 +179,9 @@
       const days = Math.round((startOfDay(reset).getTime() - startOfDay(new Date()).getTime()) / 86400000);
       when = f.format(days, 'day');
     }
-    return `${raw('resets', when)} · ${fmtDate(reset)}`;
+    const left = typeof daysLeft === 'number' && Number.isFinite(daysLeft) ? Math.max(0, Math.ceil(daysLeft - 1e-6)) : undefined;
+    const work = left === undefined ? '' : ` · ${left === 1 ? raw('workDaysLeftOne') : raw('workDaysLeft', fmt(left))}`;
+    return `${raw('resets', when)}${work} · ${fmtDate(reset)}`;
   }
 
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -204,8 +215,11 @@
     speed: S('<path d="M2.25 12a5.75 5.75 0 1 1 11.5 0"/><path d="M8 12l2.75-3.5"/>'),
     shield: S('<path d="M8 1.75 13 3.75v4c0 3-2.2 5.4-5 6.5-2.8-1.1-5-3.5-5-6.5v-4z"/>'),
     flag: S('<path d="M3.5 14.5v-12M3.5 2.75h8.25L10 5.75l1.75 3H3.5"/>'),
-    flame: S('<path d="M8 14.5c2.8 0 4.5-1.9 4.5-4.4 0-2.6-2-4.1-2.8-6.6-.5 1.6-1.4 2.5-2.2 2.9C7.5 4.6 7 2.9 5.9 1.5 5.6 4.6 3.5 6.4 3.5 10.1c0 2.5 1.7 4.4 4.5 4.4z"/>'),
     bars: S('<path d="M3 13.5v-4M6.33 13.5v-7M9.67 13.5v-5M13 13.5v-10"/>'),
+    infinity: S('<path d="M8 8c-1.4-1.9-2.5-2.75-3.75-2.75a2.75 2.75 0 0 0 0 5.5C5.5 10.75 6.6 9.9 8 8s2.5-2.75 3.75-2.75a2.75 2.75 0 0 1 0 5.5C10.5 10.75 9.4 9.9 8 8z"/>'),
+    pauseSm: S('<path d="M5.75 3.75v8.5M10.25 3.75v8.5"/>'),
+    play: S('<path d="M5 3.5v9l7.5-4.5z"/>'),
+    more: S('<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.2"/>'),
     trend: S('<path d="M2 12 6 8l3 2.5 5-6"/><path d="M10.5 4.5H14V8"/>'),
     gift: S('<rect x="2.25" y="6" width="11.5" height="3" rx=".75"/><path d="M3.25 9v4.25h9.5V9M8 6v7.25M8 6C6.5 6 4.75 5.6 4.75 4.1c0-1.9 2.5-1.6 3.25 1.9.75-3.5 3.25-3.8 3.25-1.9C11.25 5.6 9.5 6 8 6z"/>'),
     branch: S('<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4"/>'),
@@ -216,10 +230,77 @@
     trash: S('<path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5M4 4.25l.6 9h6.8l.6-9"/>'),
     check: S('<path d="M3.25 8.5 6.5 11.5l6.25-7"/>'),
     aside: S('<path d="M2.5 3.5h7.5v5H6l-2.5 2v-2h-1z"/><path d="M12 6.5h1.5v5.25h-1v1.75l-2.25-1.75H7.5V10.5"/>'),
-    tag: S('<path d="M2.25 2.25h5.5l6 6-5.5 5.5-6-6z"/><circle cx="5.25" cy="5.25" r="1" fill="currentColor"/>'),
     commit: S('<circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/>'),
     pause: S('<circle cx="8" cy="8" r="6"/><path d="M6.5 5.75v4.5M9.5 5.75v4.5"/>'),
   };
+
+  // ---------------------------------------------------------------- streak symbol
+  // The 4-point AI sparkle of the gauge, evolving with the streak (tier 0..5).
+
+  /** 4-point sparkle centred at (cx, cy) with radius r. */
+  function sparkPath(cx, cy, r) {
+    const k = r * 0.14;
+    const f = (n) => +n.toFixed(2);
+    return `M${f(cx)} ${f(cy - r)}Q${f(cx + k)} ${f(cy - k)} ${f(cx + r)} ${f(cy)}Q${f(cx + k)} ${f(cy + k)} ${f(cx)} ${f(cy + r)}Q${f(cx - k)} ${f(
+      cy + k,
+    )} ${f(cx - r)} ${f(cy)}Q${f(cx - k)} ${f(cy - k)} ${f(cx)} ${f(cy - r)}Z`;
+  }
+
+  let streakSeq = 0;
+
+  /** Streak symbol for a tier (0 = none yet … 5 = radiant), size in px. */
+  function streakSymbol(tier, size, shine = false) {
+    const tr = clamp(Math.round(Number(tier) || 0), 0, 5);
+    const id = `sg${++streakSeq}`;
+    let body;
+    switch (tr) {
+      case 0:
+        body = `<path class="s-outline" d="${sparkPath(12, 12, 8.5)}"/>`;
+        break;
+      case 1:
+        body = `<path class="s-fill" d="${sparkPath(12, 12, 6.5)}"/>`;
+        break;
+      case 2:
+        body = `<path class="s-fill" d="${sparkPath(12, 12, 9.5)}"/>`;
+        break;
+      case 3:
+        body = `<circle class="s-glow" cx="12" cy="12" r="10.5"/><circle class="s-ring" cx="12" cy="12" r="10.5"/>
+          <path class="s-fill" d="${sparkPath(12, 12, 8.5)}"/>`;
+        break;
+      case 4:
+        body = `<circle class="s-glow" cx="12" cy="12" r="10.5"/><circle class="s-ring" cx="12" cy="12" r="10.5"/>
+          <path fill="url(#${id})" d="${sparkPath(11, 13, 8)}"/><path class="s-fill2" d="${sparkPath(18.5, 5.5, 3.6)}"/>`;
+        break;
+      default:
+        body = `<circle class="s-glow" cx="12" cy="12" r="11"/><circle class="s-ring" cx="12" cy="12" r="11"/>
+          <path class="s-ray" d="M4.6 4.6l1.6 1.6M19.4 4.6l-1.6 1.6M4.6 19.4l1.6-1.6M19.4 19.4l-1.6-1.6"/>
+          <path fill="url(#${id})" d="${sparkPath(12, 12, 9)}"/><path class="s-gem" d="${sparkPath(12, 12, 3)}"/>
+          <path class="s-fill2" d="${sparkPath(19.6, 4.4, 2.6)}"/><path class="s-fill2" d="${sparkPath(4.6, 19.4, 2)}"/>`;
+    }
+    const grad =
+      tr >= 4
+        ? `<defs><linearGradient id="${id}" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop class="ss0" offset="0"/><stop class="ss1" offset=".55"/>${
+            tr === 5 ? '<stop class="ss2" offset="1"/>' : '<stop class="ss1" offset="1"/>'
+          }</linearGradient></defs>`
+        : '';
+    return `<svg class="streak-sym tier-${tr}${shine ? ' shine' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${grad}${body}</svg>`;
+  }
+
+  /** Small icon for the pace status chip (instead of a coloured dot). */
+  function statusIcon(status) {
+    switch (status) {
+      case 'ahead':
+        return icon.trend;
+      case 'critical':
+        return icon.warning;
+      case 'exhausted':
+        return icon.speed;
+      case 'unlimited':
+        return icon.infinity;
+      default:
+        return icon.check;
+    }
+  }
 
   // ---------------------------------------------------------------- gauge
 
@@ -425,8 +506,8 @@
     const q = model.quota;
     const f = model.forecast || {};
     const status = f.status || (q.unlimited ? 'unlimited' : 'onTrack');
-    const chip = `<span class="chip"><span class="chip-dot"></span>${esc(f.statusLabel || raw('unlimited'))}</span>`;
-    const reset = `<span class="reset">${icon.calendar}<span>${esc(resetText(q.resetDate))}</span></span>`;
+    const chip = `<span class="chip">${statusIcon(status)}${esc(f.statusLabel || raw('unlimited'))}</span>`;
+    const reset = `<span class="reset">${icon.calendar}<span>${esc(resetText(q.resetDate, q.unlimited ? undefined : f.daysLeft))}</span></span>`;
 
     if (q.unlimited) {
       return `<section class="card hero st-unlimited" aria-label="${t('title')}">
@@ -463,11 +544,24 @@
   }
 
   function tile(o) {
-    return `<div class="tile ${o.tone ? `tone-${o.tone}` : ''}" ${o.title ? `title="${esc(o.title)}"` : ''}>
+    return `<div class="tile ${o.tone ? `tone-${o.tone}` : ''} ${o.cls || ''}" ${o.title ? `title="${esc(o.title)}"` : ''}>${
+      o.badge ? `<span class="tile-badge">${o.badge}</span>` : ''
+    }
       <div class="tile-label">${o.icon || ''}<span>${o.label}</span></div>
       <div class="tile-value">${o.value}${o.unit ? `<span class="tile-unit">${o.unit}</span>` : ''}</div>
       ${o.bar !== undefined ? `<div class="meter meter-mini"><span class="meter-fill" data-w="${clamp(o.bar * 100, 0, 100)}"></span></div>` : ''}
       ${(Array.isArray(o.sub) ? o.sub : [o.sub || '']).map((x) => `<div class="tile-sub">${x}</div>`).join('')}</div>`;
+  }
+
+  /** True once when the streak tier went up since the last time this webview showed it. */
+  function streakShine(tier) {
+    const tr = Number(tier) || 0;
+    const prev = ui.streakTier;
+    if (prev !== tr) {
+      ui.streakTier = tr;
+      persist();
+    }
+    return prev !== undefined && tr > prev && !reducedMotion();
   }
 
   function tiles() {
@@ -491,7 +585,6 @@
       }),
     );
     if (!q.unlimited && f) {
-      list.push(tile({ icon: icon.target, label: t('dailyBudget'), value: fmt(budget), unit: perDayUnit, sub: t('budgetDaysLeft', fmt(f.daysLeft)) }));
       const paceTone = f.burnRate > Math.max(budget, m.planPerDay) * 1.05 ? 'bad' : f.burnRate > m.planPerDay * 1.05 ? 'warn' : 'good';
       list.push(tile({ icon: icon.speed, label: t('pace'), value: fmt(f.burnRate), unit: perDayUnit, sub: t('planPerDay', fmt(m.planPerDay)), tone: paceTone }));
       const ahead = m.buffer >= 0;
@@ -510,11 +603,14 @@
       const ended = d.length > 0 && (d[d.length - 1].exhausted || (d.length > 1 && d[d.length - 2].exhausted));
       list.push(
         tile({
-          icon: icon.flame,
+          icon: streakSymbol(m.streakTier, 12),
           label: t('streak'),
           value: m.streakDays === 1 ? t('streakOne') : t('streakMany', fmt(m.streakDays)),
           sub: ended && m.streakDays === 0 ? t('streakEnded') : t('withinBudget'),
           tone: m.streakDays > 0 ? 'good' : '',
+          title: raw('streakLevel', fmt(m.streakTier || 0), fmt(m.streakBest || 0)),
+          badge: streakSymbol(m.streakTier, 30, streakShine(m.streakTier)),
+          cls: 'tile-streak',
         }),
       );
     } else {
@@ -557,7 +653,8 @@
     }
     const anyEst = m.daily.some((d) => d.estimated);
     const anyEmpty = m.daily.some((d) => d.exhausted) || (!model.quota.unlimited && model.quota.entitlement > 0 && model.quota.remaining <= 0);
-    const anyOff = m.daily.some((d) => d.offDay);
+    const anyOff = m.daily.some((d) => d.offDay && !d.holiday);
+    const anyHoliday = m.daily.some((d) => d.holiday);
     const showPlan = !model.quota.unlimited && m.planPerDay > 0;
     const showBudget = !model.quota.unlimited && model.forecast && model.forecast.dailyBudget > 0;
     const legend = [
@@ -567,6 +664,7 @@
       anyEst ? `<span class="lg"><span class="sw sw-est"></span>${t('legendEstimated')}</span>` : '',
       anyEmpty ? `<span class="lg"><span class="sw sw-empty"></span>${t('legendEmpty')}</span>` : '',
       anyOff ? `<span class="lg"><span class="sw sw-off"></span>${t('legendOffDay')}</span>` : '',
+      anyHoliday ? `<span class="lg"><span class="sw sw-holiday"></span>${t('legendHoliday')}</span>` : '',
     ].join('');
     return `<section class="card chart-card st-${esc((model.forecast && model.forecast.status) || 'onTrack')}" aria-labelledby="chart-title">
       <div class="card-head"><h2 id="chart-title">${icon.bars}${t('dailyUsage')}</h2></div>
@@ -629,6 +727,10 @@
       if (d.offDay) {
         shade += `<rect class="c-off" x="${x0}" y="${top}" width="${cw}" height="${plotH}"/>`;
       }
+      if (d.holiday) {
+        // Holidays are days off too; a thin cap marks them.
+        shade += `${d.offDay ? '' : `<rect class="c-off" x="${x0}" y="${top}" width="${cw}" height="${plotH}"/>`}<rect class="c-holiday" x="${x0}" y="${top}" width="${cw}" height="2"/>`;
+      }
       if (d.exhausted) {
         shade += `<rect class="c-empty" x="${x0}" y="${top}" width="${cw}" height="${plotH}"/>`;
       }
@@ -642,7 +744,7 @@
         tip = d.exhausted ? `${fmtDate(d.day, fullFmt)} · ${raw('emptyNote')}` : `${fmtDate(d.day, fullFmt)} · ${raw('dailyBudget')}: ${fmt(b)}`;
       } else {
         const h = d.used > 0 ? barH(d.used) : 0;
-        const cls = ['c-bar', i === todayIdx ? 'today' : '', d.offDay ? 'off' : '', d.estimated ? 'est' : '']
+        const cls = ['c-bar', i === todayIdx ? 'today' : '', d.offDay || d.holiday ? 'off' : '', d.estimated ? 'est' : '']
           .filter(Boolean)
           .join(' ');
         if (h > 0) {
@@ -652,7 +754,7 @@
         }
         const notes = [
           i === todayIdx ? raw('legendToday') : '',
-          d.offDay ? raw('offDayNote') : '',
+          d.holiday ? d.holiday : d.offDay ? raw('offDayNote') : '',
           d.estimated ? raw('estimatedNote') : '',
           d.exhausted ? raw('emptyNote') : '',
         ]
@@ -708,7 +810,7 @@
     const ctx = model.surplus
       ? `<span class="chip st-ahead">${icon.gift}${t('surplusChip')}</span>`
       : f && f.statusLabel
-        ? `<span class="chip st-${esc(f.status)}"><span class="chip-dot"></span>${esc(f.statusLabel)}</span>`
+        ? `<span class="chip st-${esc(f.status)}">${statusIcon(f.status)}${esc(f.statusLabel)}</span>`
         : '';
     const body =
       tips.length === 0
@@ -779,105 +881,100 @@
     return (model.quota && model.quota.unitLabel) || '';
   }
 
-  /** Ticket id as a chip; a link when the extension resolved a ticket URL. */
-  function ticketChip(id, url) {
-    if (!id) {
-      return '';
-    }
-    return url && /^https?:\/\//i.test(url)
-      ? `<a class="ticket" href="${esc(url)}" title="${esc(url)}">${icon.tag}<span>${esc(id)}</span></a>`
-      : `<span class="ticket">${icon.tag}<span>${esc(id)}</span></span>`;
+  /** "2 h 14 min · 38 credits" */
+  function timeAndUsed(min, used) {
+    return `${duration(min)} · ${fmt(used)} ${unit()}`;
   }
 
-  /** Item title plus ticket chip; when the title is the ticket id, the title itself becomes the link. */
-  function titleWithTicket(cls, title, ticket, url) {
-    const link = url && /^https?:\/\//i.test(url);
-    if (ticket && title === ticket) {
-      return link
-        ? `<a class="${cls} ticket-title" href="${esc(url)}" title="${esc(url)}">${esc(title)}</a>`
-        : `<span class="${cls}">${esc(title)}</span>`;
-    }
-    return `<span class="${cls}" title="${esc(title)}">${esc(title)}</span>${ticketChip(ticket, url)}`;
-  }
-
-  const KIND_ICON = { ticket: 'tag', commit: 'commit', manual: 'flag', legacy: 'branch' };
-
-  /** History: what is being worked on right now. */
-  function currentCard() {
-    const a = model.activity || { enabled: false, items: [] };
-    const c = a.current;
-    let body;
-    if (!a.enabled) {
-      body = `<div class="empty-inline"><p><strong>${t('activityOffTitle')}</strong></p><p class="muted">${t('activityOffText')}</p>
-        <button class="btn primary small" data-action="enableActivity" data-k="act-on">${t('turnOn')}</button></div>`;
-    } else if (!c) {
-      body = `<div class="now-empty"><p class="muted">${t('nothingInProgress')}</p>
-        <button class="btn secondary small" data-cmd="startTask" data-k="task-start">${icon.plus}${t('startTask')}</button></div>`;
-    } else {
-      const where = esc(c.branch || c.repo || '');
-      const action = c.manual
-        ? `<button class="btn primary small" data-cmd="finishTask" data-k="task-finish">${icon.check}${t('finishTask')}</button>`
-        : `<button class="link subtle" data-cmd="startTask" data-k="task-start">${icon.plus}${t('startTask')}</button>`;
-      body = `<div class="now">
-        <div class="now-main"><div class="now-title">${titleWithTicket('now-name', c.title, c.ticket, c.ticketUrl)}</div>
-          ${where ? `<div class="act-date" title="${esc([c.repo, c.branch].filter(Boolean).join(' · '))}">${icon.branch}<span>${where}</span></div>` : ''}</div>
-        <div class="act-nums"><span class="act-time">${esc(duration(c.activeMinutes))}</span><span class="act-used">${esc(fmt(c.used))} ${esc(unit())}</span></div></div>
-        <div class="now-foot">${action}</div>`;
-    }
-    const live = c && a.enabled ? `<span class="badge badge-live"><span class="live-dot"></span>${t('activeNow')}</span>` : '';
-    return `<section class="card now-card" aria-labelledby="now-title">
-      <div class="card-head"><h2 id="now-title">${icon.history}${t('nowWorking')}</h2>${live}</div>${body}</section>`;
-  }
-
-  /** History: finished work items, newest first. */
+  /** History: today's headline, the last 7 days and this week by repo/branch (WakaTime-style). */
   function activityCard() {
-    const a = model.activity || { enabled: false, items: [] };
-    const items = a.items || [];
-    if (!a.enabled && items.length === 0) {
-      return '';
+    const a = model.activity || { enabled: false, paused: false, today: { activeMinutes: 0, used: 0 }, days: [], week: [] };
+    if (!a.enabled) {
+      return `<section class="card" aria-labelledby="act-title">
+        <div class="card-head"><h2 id="act-title">${icon.branch}${t('activity')}</h2></div>
+        <div class="empty-inline"><p><strong>${t('activityOffTitle')}</strong></p><p class="muted">${t('activityOffText')}</p>
+        <button class="btn primary small" data-action="enableActivity" data-k="act-on">${t('turnOn')}</button></div></section>`;
     }
-    const clear =
-      items.length > 0 ? `<button class="link subtle" data-cmd="clearActivity" data-k="act-clear">${icon.trash}${t('clear')}</button>` : '';
-    let body;
-    if (items.length === 0) {
-      body = `<p class="muted small">${t('activityEmptyText')}</p>`;
-    } else {
-      const multiRepo = new Set(items.map((x) => x.repo)).size > 1;
-      body = `<ul class="act-list">${items
+    const today = a.today || { activeMinutes: 0, used: 0 };
+    const days = a.days || [];
+    const week = a.week || [];
+    const actions = `<div class="head-actions">
+      <button class="link subtle" data-action="togglePause" aria-pressed="${!!a.paused}" data-k="act-pause">${
+        a.paused ? `${icon.play}${t('resumeTracking')}` : `${icon.pauseSm}${t('pauseTracking')}`
+      }</button>
+      <details class="menu-wrap"><summary class="icon-btn" title="${t('moreActions')}" aria-label="${t('moreActions')}" data-k="act-more">${icon.more}</summary>
+        <div class="menu" role="menu"><button role="menuitem" data-cmd="clearActivity" data-k="act-clear">${icon.trash}${t('clearHistory')}</button></div></details></div>`;
+    const headline =
+      today.activeMinutes > 0 || today.used > 0
+        ? `<p class="act-today"><span class="act-today-label">${t('today')}</span> <b>${esc(duration(today.activeMinutes))}</b><span class="muted"> · ${esc(
+            fmt(today.used),
+          )} ${esc(unit())}</span></p>`
+        : `<p class="act-today muted">${t('nothingToday')}</p>`;
+    const paused = a.paused ? `<p class="act-paused">${icon.pauseSm}${t('activityPaused')}</p>` : '';
+
+    // 7-day mini chart: bars by active time, no axes, today highlighted.
+    const maxMin = Math.max(1, ...days.map((d) => d.activeMinutes));
+    const week7 = days.length
+      ? `<div class="mini7" role="img" aria-label="${t('last7')}">${days
+          .map((d, i) => {
+            const day = parseDay(d.date);
+            const isToday = i === days.length - 1;
+            const tip = `${fmtDate(day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${timeAndUsed(d.activeMinutes, d.used)}`;
+            return `<div class="m7 ${isToday ? 'today' : ''}" title="${esc(tip)}"><span class="m7-track"><span class="m7-bar ${
+              d.activeMinutes > 0 ? '' : 'zero'
+            }" data-h="${d.activeMinutes > 0 ? Math.max(6, (d.activeMinutes / maxMin) * 100) : 0}"></span></span><span class="m7-day">${esc(
+              fmtDate(day, { weekday: 'narrow' }),
+            )}</span></div>`;
+          })
+          .join('')}</div>`
+      : '';
+
+    // This week by repo/branch.
+    let list = '';
+    if (week.length) {
+      const shown = ui.weekAll ? week : week.slice(0, 5);
+      const multiRepo = new Set(week.map((x) => x.repo)).size > 1;
+      list = `<h3 class="sub-h">${t('thisWeek')}</h3><ul class="wk-list">${shown
         .map((x) => {
-          const details = (x.details || []).filter((d) => d && d !== x.title);
-          const shown = details.slice(0, 3);
-          const more = details.length - shown.length;
-          const meta = [
-            multiRepo ? esc(x.repo) : '',
-            esc(dateRange(x.start, x.end)),
-            x.commits > 0 ? (x.commits === 1 ? t('commitsOne') : t('commitsMany', fmt(x.commits))) : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
-          const kindIcon = icon[KIND_ICON[x.kind] || 'branch'];
-          return `<li class="act">
-          <div class="act-main">
-            <div class="act-title"><span class="act-kind" title="${t(`kind_${x.kind}`)}">${kindIcon}</span>${titleWithTicket('act-name', x.title, x.ticket, x.ticketUrl)}</div>
-            ${
-              shown.length
-                ? `<ul class="act-details">${shown.map((d) => `<li title="${esc(d)}">${esc(d)}</li>`).join('')}${
-                    more > 0 ? `<li class="more">${t('moreDetails', fmt(more))}</li>` : ''
-                  }</ul>`
-                : ''
-            }
-            <div class="act-date">${meta}</div>
-          </div>
-          <div class="act-nums"><span class="act-time">${esc(duration(x.activeMinutes))}</span><span class="act-used">${esc(fmt(x.used))} ${esc(unit())}</span></div>
-        </li>`;
+          const open = ui.weekOpen.has(x.id);
+          const detail = open
+            ? `<div class="wk-detail" id="wk-${esc(x.id)}">${
+                (x.days || []).length
+                  ? `<div class="wk-days">${x.days
+                      .map(
+                        (d) =>
+                          `<span><b>${esc(fmtDate(parseDay(d.date), { weekday: 'short' }))}</b> ${esc(duration(d.activeMinutes))} · ${esc(fmt(d.used))}</span>`,
+                      )
+                      .join('')}</div>`
+                  : ''
+              }${
+                (x.lastCommits || []).length
+                  ? `<ul class="wk-commits">${x.lastCommits
+                      .slice(0, 3)
+                      .map((c) => `<li title="${esc(c)}">${icon.commit}<span>${esc(c)}</span></li>`)
+                      .join('')}</ul>`
+                  : ''
+              }</div>`
+            : '';
+          return `<li class="wk ${open ? 'open' : ''}"><button class="wk-row" data-action="toggleWeek" data-value="${esc(x.id)}" data-k="wk-${esc(
+            x.id,
+          )}" aria-expanded="${open}"${open ? ` aria-controls="wk-${esc(x.id)}"` : ''}>
+            <span class="wk-label" title="${esc(`${x.repo} · ${x.label}`)}">${multiRepo ? `<span class="muted">${esc(x.repo)} · </span>` : ''}${esc(
+              x.label,
+            )}</span><span class="wk-time">${esc(duration(x.activeMinutes))}</span>${icon.chevron}
+            <span class="meter wk-meter"><span class="meter-fill" data-w="${clamp(x.share * 100, 0, 100)}"></span></span><span class="wk-used">${esc(
+              fmt(x.used),
+            )} ${esc(unit())}</span></button>${detail}</li>`;
         })
-        .join('')}</ul>`;
-      if (!a.enabled) {
-        body += `<div class="act-off muted">${t('activityPaused')} <button class="link" data-action="enableActivity" data-k="act-on2">${t('turnOn')}</button></div>`;
-      }
+        .join('')}</ul>${
+        week.length > 5
+          ? `<button class="link subtle wk-all" data-action="toggleWeekAll" data-k="wk-all">${t(ui.weekAll ? 'showLess' : 'showAll')}</button>`
+          : ''
+      }`;
     }
-    return `<section class="card" aria-labelledby="act-title">
-      <div class="card-head"><h2 id="act-title">${icon.branch}${t('activity')}</h2>${clear}</div>${body}</section>`;
+    return `<section class="card act-card" aria-labelledby="act-title">
+      <div class="card-head"><h2 id="act-title">${icon.branch}${t('activity')}</h2>${actions}</div>
+      ${headline}${paused}${week7}${list}</section>`;
   }
 
   function reviewCard() {
@@ -921,39 +1018,86 @@
     return long ? raw('requestsAmount', fmt(x.quantity)) : fmt(x.quantity);
   }
 
-  function modelsCard() {
-    const m = model.models || { state: 'notConfigured', items: [] };
-    let body;
-    let side = '';
-    if (m.state === 'notConfigured') {
-      body = `<div class="empty-inline"><p class="muted">${t('modelsNeedToken')}</p>
-        <button class="btn primary small" data-cmd="configureBillingToken" data-k="tok-add">${icon.key}${t('addToken')}</button></div>`;
-    } else if (m.state === 'loading') {
-      body = `<div class="sk-rows" aria-hidden="true"><span class="sk-line w80"></span><span class="sk-line w60"></span><span class="sk-line w40"></span></div>
-        <p class="sr-only" role="status">${t('modelsLoading')}</p>`;
-    } else if (m.state === 'error') {
-      body = `<div class="empty-inline"><p><strong>${t('modelsError')}</strong></p>${m.errorMessage ? `<p class="err-msg">${esc(m.errorMessage)}</p>` : ''}
-        <div class="btn-row"><button class="btn secondary small" data-cmd="refresh" data-k="mod-retry">${icon.refresh}${t('retry')}</button>
-        <button class="btn secondary small" data-cmd="configureBillingToken" data-k="mod-conf">${icon.key}${t('configureToken')}</button></div></div>`;
-    } else {
-      const items = m.items || [];
-      side = m.periodLabel ? `<span class="card-sub">${esc(m.periodLabel)}</span>` : '';
-      body =
-        items.length === 0
-          ? `<p class="muted small">${t('modelsEmpty')}</p>`
-          : `<ul class="mod-list">${items
-              .map(
-                (x, i) => `<li class="mod ${i === 0 ? 'top' : ''}" title="${esc(`${x.model}: ${modelAmount(x, true)}`)}">
-            <div class="mod-head"><span class="mod-name">${esc(x.model)}</span><span class="mod-val"><span class="muted">${esc(modelAmount(x, false))}</span> <b>${pct(
-              x.share * 100,
-            )}</b></span></div>
-            <div class="meter mod-meter"><span class="meter-fill" data-w="${clamp(x.share * 100, 0, 100)}"></span></div></li>`,
-              )
-              .join('')}</ul>`;
-      body += `<div class="card-foot"><button class="link subtle" data-cmd="clearBillingToken" data-k="tok-rm">${t('removeToken')}</button></div>`;
+  const USAGE_PERIODS = ['today', 'week', 'month'];
+
+  /** One "By model" row: name, amount + share, thin bar. */
+  function modelRow(name, amount, share, cls = '', title = '') {
+    return `<li class="mod ${cls}" title="${esc(title || `${name}: ${amount}`)}">
+      <div class="mod-head"><span class="mod-name">${esc(name)}</span><span class="mod-val"><span class="muted">${esc(amount)}</span> <b>${pct(
+        share * 100,
+      )}</b></span></div>
+      <div class="meter mod-meter"><span class="meter-fill" data-w="${clamp(share * 100, 0, 100)}"></span></div></li>`;
+  }
+
+  /** Usage report (like /usage): total, top sessions and models for today, 7 days or this month. */
+  function usageCard() {
+    const u = model.usage || { enabled: false, periods: {} };
+    const head = (side) => `<div class="card-head"><h2 id="use-title">${icon.cpu}${t('usage')}</h2>${side}</div>`;
+    if (!u.enabled) {
+      return `<section class="card" aria-labelledby="use-title">${head('')}
+        <div class="empty-inline"><p><strong>${t('usageOffTitle')}</strong></p><p class="muted">${t('usageOffText')}</p>
+        <button class="btn primary small" data-action="enableUsage" data-k="use-on">${t('turnOn')}</button></div></section>`;
     }
-    return `<section class="card" aria-labelledby="mod-title">
-      <div class="card-head"><h2 id="mod-title">${icon.cpu}${t('perModel')}</h2>${side}</div>${body}</section>`;
+    const key = ui.usagePeriod;
+    const labels = { today: t('today'), week: t('usageWeek'), month: t('usageMonth') };
+    const seg = `<div class="segmented seg-compact use-seg" role="radiogroup" aria-label="${t('usage')}" data-count="3">${USAGE_PERIODS.map((v) => {
+      const on = v === key;
+      return `<button role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-action="usagePeriod" data-value="${v}" data-k="use-${v}"><span>${labels[v]}</span></button>`;
+    }).join('')}</div>`;
+    const p = (u.periods && u.periods[key]) || { total: 0, sessions: [], sessionCount: 0, models: [], unattributed: 0 };
+    const unitL = unit();
+    const amount = (n) => `${fmt(n)} ${unitL}`.trim();
+
+    // Official per-model numbers for the month when a billing token is set.
+    const m = model.models || { state: 'notConfigured', items: [] };
+    const billing = key === 'month' && m.state === 'ok' && (m.items || []).length > 0;
+    const billingErr = key === 'month' && m.state === 'error';
+
+    if (!(p.total > 0) && !billing) {
+      return `<section class="card use-card" aria-labelledby="use-title">${head(seg)}<p class="muted small use-empty">${t('usageEmpty')}</p></section>`;
+    }
+
+    let sessions = '';
+    if (p.sessions.length) {
+      const shown = ui.usageAll ? p.sessions : p.sessions.slice(0, 5);
+      sessions = `<h3 class="sub-h">${t('topSessions')}</h3><ul class="use-list">${shown
+        .map((x) => {
+          const title = x.title || raw('untitledChat');
+          const mdl = x.models && x.models.length ? x.models[0] : '';
+          const more = x.models && x.models.length > 1 ? ` +${x.models.length - 1}` : '';
+          const tip = `${title}\n${(x.models || []).join(', ')}${x.models && x.models.length ? ' · ' : ''}${relativePast(x.lastActive)}`;
+          return `<li class="use" title="${esc(tip)}"><span class="use-head"><span class="use-title">${esc(title)}</span><span class="use-val">${esc(
+            fmt(x.used),
+          )}</span></span>
+            <span class="meter use-meter"><span class="meter-fill" data-w="${clamp(x.share * 100, 0, 100)}"></span></span>${
+              mdl ? `<span class="use-model">${esc(mdl)}${esc(more)}</span>` : ''
+            }</li>`;
+        })
+        .join('')}</ul>${
+        p.sessions.length > 5
+          ? `<button class="link subtle use-all" data-action="toggleUsageAll" data-k="use-all">${t(ui.usageAll ? 'showLess' : 'showAll')}</button>`
+          : ''
+      }`;
+    }
+
+    let byModel;
+    if (billing) {
+      byModel = `<ul class="mod-list">${m.items
+        .map((x) => modelRow(x.model, modelAmount(x, false), x.share, '', `${x.model}: ${modelAmount(x, true)}`))
+        .join('')}</ul><p class="use-note">${t('githubBilling')}${m.periodLabel ? ` · ${esc(m.periodLabel)}` : ''}</p>`;
+    } else {
+      const rows = p.models.map((x) => modelRow(x.model || raw('unknownModel'), amount(x.used), x.share));
+      if (p.unattributed > 0) {
+        rows.push(modelRow(raw('outsideChat'), amount(p.unattributed), p.total > 0 ? p.unattributed / p.total : 0, 'use-outside', raw('outsideChatHint')));
+      }
+      byModel = `<ul class="mod-list">${rows.join('')}</ul><p class="use-note" title="${t('usageEstimatedHint')}">${t('usageEstimated')}${
+        billingErr ? ` · <span title="${esc(m.errorMessage || '')}">${t('modelsError')}</span>` : ''
+      }</p>`;
+    }
+
+    const total = p.total > 0 ? `<p class="use-total"><b>${esc(fmt(p.total))}</b> <span class="muted">${esc(unitL)}</span></p>` : '';
+    return `<section class="card use-card" aria-labelledby="use-title">${head(seg)}${total}${sessions}
+      <h3 class="sub-h">${t('byModel')}</h3>${byModel}</section>`;
   }
 
   // ---------------------------------------------------------------- settings controls
@@ -1206,6 +1350,7 @@
       icon.target,
       t('budgetGroup'),
       `${workDaysField()}
+      ${row('holidays', s.holidays === 'AT', t('holidaysAT'), t('holidaysHint'))}
       <div class="row"><div class="row-text"><label class="row-label" for="reserve">${t('reserve')}</label><span class="row-hint">${t('reserveHint')}</span></div>
         <input class="num" id="reserve" type="number" min="0" step="1" inputmode="numeric" value="${esc(s.reserve)}" data-k="reserve"></div>`,
     );
@@ -1246,22 +1391,13 @@
         ? `<button class="link subtle" data-cmd="clearBillingToken" data-k="tok-rm2">${t('removeToken')}</button>`
         : `<button class="btn secondary small" data-cmd="configureBillingToken" data-k="tok-add2">${t('addToken')}</button>`
     }</div>`;
-    const activitySettings = group(
-      icon.branch,
-      t('activity'),
-      `${row('activityTracking', s.activityTracking, t('activityTracking'), t('activityTrackingHint'))}
-      <div class="field"><label class="field-label" for="ticket-url">${t('ticketUrl')}</label>
-        <input class="text" id="ticket-url" type="url" spellcheck="false" autocomplete="off" data-k="ticket-url" value="${esc(
-          s.ticketUrl || '',
-        )}" placeholder="https://jira.example.com/browse/{id}">
-        <span class="row-hint">${t('ticketUrlHint')}</span></div>`,
-    );
-
     const account = group(
       icon.account,
       t('accountGroup'),
       `${providerControl()}
       ${tokenRow}
+      ${row('activityTracking', s.activityTracking, t('activityTracking'), t('activityTrackingHint'))}
+      ${row('usageReport', s.usageReport, t('usageReportSetting'), t('usageReportHint'))}
       <div class="field"><label class="field-label" for="api-url">${t('apiUrl')}</label>
         <input class="text" id="api-url" type="url" spellcheck="false" autocomplete="off" data-k="api-url" value="${esc(s.apiUrl || '')}" placeholder="${t(
           'apiUrlPlaceholder',
@@ -1273,7 +1409,7 @@
       </div>`,
     );
 
-    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${activitySettings}${account}</div>`;
+    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${account}</div>`;
   }
 
   // ---------------------------------------------------------------- accent
@@ -1361,7 +1497,7 @@
   }
 
   function historyPanel() {
-    return `<div class="grid">${currentCard()}${activityCard()}${reviewCard()}${modelsCard()}</div>`;
+    return `<div class="grid">${activityCard()}${reviewCard()}${usageCard()}</div>`;
   }
 
   function tipsPanel() {
@@ -1491,6 +1627,17 @@
     window.scrollTo(0, scrollY);
   }
 
+  /** Re-renders one panel in place (keeps focus on the same control). */
+  function refreshPanel(id) {
+    const k = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-k') : null;
+    panelRev[id] = -1;
+    fillPanel(id);
+    const el = k ? /** @type {HTMLElement | null} */ (app.querySelector(`[data-k="${CSS.escape(k)}"]`)) : null;
+    if (el) {
+      el.focus({ preventScroll: true });
+    }
+  }
+
   /** Renders a panel's content if it is out of date. */
   function fillPanel(id) {
     const el = document.getElementById(`panel-${id}`);
@@ -1512,6 +1659,9 @@
 
   /** CSP forbids inline style attributes; set geometry through the CSSOM instead. */
   function applyGeometry(root) {
+    root.querySelectorAll('[data-h]').forEach((el) => {
+      /** @type {HTMLElement} */ (el).style.height = `${clamp(Number(el.getAttribute('data-h')) || 0, 0, 100)}%`;
+    });
     root.querySelectorAll('[data-w]').forEach((el) => {
       /** @type {HTMLElement} */ (el).style.width = `${clamp(Number(el.getAttribute('data-w')) || 0, 0, 100)}%`;
     });
@@ -1558,6 +1708,8 @@
         cur.enabled = value;
       } else if (key === 'copilotEagerness' && cur) {
         cur.value = value;
+      } else if (key === 'activityPaused' && model.activity) {
+        model.activity.paused = value;
       } else {
         model.settings[key] = value;
       }
@@ -1586,7 +1738,7 @@
   }
 
   /** Text inputs committed on blur/Enter: element id → setting key. */
-  const TEXT_SETTINGS = { 'api-url': 'apiUrl', 'ticket-url': 'ticketUrl' };
+  const TEXT_SETTINGS = { 'api-url': 'apiUrl' };
 
 
   app.addEventListener('click', (ev) => {
@@ -1616,7 +1768,8 @@
     const set = el.getAttribute('data-set');
     if (set) {
       if (el.getAttribute('role') === 'switch') {
-        setSetting(set, el.getAttribute('aria-checked') !== 'true');
+        const on = el.getAttribute('aria-checked') !== 'true';
+        setSetting(set, set === 'holidays' ? (on ? 'AT' : 'none') : on);
       } else if (el.getAttribute('role') === 'radio') {
         const v = el.getAttribute('data-value');
         const cur = model.settings[set];
@@ -1630,6 +1783,40 @@
     switch (action) {
       case 'enableActivity':
         setSetting('activityTracking', true);
+        break;
+      case 'togglePause':
+        setSetting('activityPaused', !(model.activity && model.activity.paused));
+        break;
+      case 'toggleWeek': {
+        const id = el.getAttribute('data-value') || '';
+        if (ui.weekOpen.has(id)) {
+          ui.weekOpen.delete(id);
+        } else {
+          ui.weekOpen.add(id);
+        }
+        refreshPanel('history');
+        break;
+      }
+      case 'enableUsage':
+        setSetting('usageReport', true);
+        break;
+      case 'usagePeriod': {
+        const v = el.getAttribute('data-value') || 'today';
+        if (USAGE_PERIODS.includes(v) && v !== ui.usagePeriod) {
+          ui.usagePeriod = v;
+          ui.usageAll = false;
+          persist();
+          refreshPanel('history');
+        }
+        break;
+      }
+      case 'toggleUsageAll':
+        ui.usageAll = !ui.usageAll;
+        refreshPanel('history');
+        break;
+      case 'toggleWeekAll':
+        ui.weekAll = !ui.weekAll;
+        refreshPanel('history');
         break;
       case 'addThreshold':
         addingThreshold = true;

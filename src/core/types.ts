@@ -1,3 +1,5 @@
+import { HolidayRegion } from './holidays';
+
 export type QuotaUnit = 'requests' | 'credits';
 
 /** Normalised quota snapshot, independent of the data source. */
@@ -37,7 +39,15 @@ export interface ForecastOptions {
   workDays: readonly number[];
   /** Requests to keep in reserve; excluded from the daily budget. */
   reserve: number;
+  /** Public holidays that are days off (local dates), default none. */
+  holidays?: HolidayRegion;
 }
+
+/**
+ * Which local days are budget days: a work-day list (empty = every day), or
+ * work days plus public holidays as days off.
+ */
+export type WorkCalendar = readonly number[] | { readonly workDays: readonly number[]; readonly holidays?: HolidayRegion };
 
 export type PaceStatus = 'onTrack' | 'ahead' | 'critical' | 'exhausted' | 'unlimited';
 

@@ -39,8 +39,6 @@
   "view.container": "Copilot Contingent",
   "view.dashboard": "Dashboard",
   "cmd.configureBillingToken": "Set Up Per-Model Usage (GitHub Token)",
-  "cmd.startTask": "Start Task (History)",
-  "cmd.finishTask": "Finish Task (History)",
   "cfg.accentColor": "Accent colour of the dashboard gauge: `auto` (theme), a preset (`teal`, `violet`, `blue`, `green`, `orange`, `pink`) or a hex colour like `#ff8800`.",
   "cfg.statusBarIcon": "Icon style in the status bar. The icon fills down as your allowance is used.",
   "cfg.icon.gauge": "Gauge (default)",
@@ -50,9 +48,7 @@
   "cfg.icon.none": "No icon, text only",
   "cfg.statusBarColor": "Text/icon colour of the status bar item: `auto` (theme), a preset or a hex colour. With a custom colour the item always shows just your chosen display in that colour (no warning background).",
   "cfg.surplusHint": "In the last week of the month, tell me if part of my allowance will likely expire unused (\"use it or lose it\").",
-  "cfg.activity": "Record active editor time and usage for the history view. A piece of work ends with your own commit (also on main/master) or when you finish a task started with **Start Task**. Stays on this computer.",
-  "cfg.activityTicketPattern": "Regular expression for ticket ids in commit messages and branch names (ids in the commit message win over the branch name). Work with the same ticket is grouped in the history. Default: Jira keys (`PROJ-123`), GitHub issues (`#123`) and Azure Boards (`AB#123`). A capture group, if present, is used as the id.",
-  "cfg.activityTicketUrl": "Link template for ticket ids, `{id}` is replaced by the id (for `#123` and `AB#123` only the number), e.g. `https://jira.example.com/browse/{id}`. Empty = no links.",
+  "cfg.activity": "Record active editor time and usage per repository, branch and day for the history view (like WakaTime: time counts while you type, save or move around in the editor of the focused window, with a 5-minute idle timeout). Also notes your latest commit messages per branch. Stays on this computer.",
   "cmd.btw": "Ask a Side Question (btw)",
   "cfg.btwIncludeChat": "Let btw read your current Copilot chat session (from VS Code's local chat storage): recent turns, what the agent did and the files it edited. When off, btw only uses git changes and the editor.",
   "cfg.unit": "Which quota to show if GitHub reports several.",
@@ -60,5 +56,11 @@
   "cfg.unit.credits": "Always prefer AI credits",
   "cfg.unit.requests": "Always prefer premium requests",
   "cfg.workDays": "Days you work with Copilot. The allowance is spread over these days only, so working fewer days gives you a higher daily budget. Example: `[\"mon\", \"tue\", \"thu\"]`.",
-  "cfg.countWeekends.deprecated": "Replaced by `#contingentWatcher.budget.workDays#`."
+  "cfg.countWeekends.deprecated": "Replaced by `#contingentWatcher.budget.workDays#`.",
+  "cmd.toggleTrackingPause": "Pause/Resume Activity Tracking",
+  "cfg.usageReport": "Usage report in the history view: which Copilot chat sessions and models used how much. Each quota increase is split across the chat requests made since the previous refresh, by their size (read from VS Code's local chat history of all workspaces). Stores only session id, a short title, model, date and amount, never prompts. Stays on this computer.",
+  "cfg.activityPaused": "Temporarily pause activity tracking (no time or usage is recorded while paused). Also available as **Pause/Resume Activity Tracking**.",
+  "cfg.holidays": "Public holidays that count as days off: the allowance is not spread over them (daily budget, pace, forecast and streak). Computed for every year, no network access.",
+  "cfg.holidays.none": "No public holidays",
+  "cfg.holidays.AT": "Austria (New Year's Day, Easter Monday, Ascension Day, … St. Stephen's Day)"
 }

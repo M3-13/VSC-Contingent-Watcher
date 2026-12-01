@@ -145,21 +145,24 @@ export function extractSessionModel(session: Obj): string | undefined {
   const requests = Array.isArray(session.requests) ? session.requests : [];
   for (let i = requests.length - 1; i >= 0; i--) {
     const r = requests[i];
-    if (!isObj(r)) {
-      continue;
-    }
-    const meta = isObj(r.result) && isObj(r.result.metadata) ? r.result.metadata : undefined;
-    const ref =
-      modelRef(r.modelId) ??
-      modelRef(r.selectedModel) ??
-      modelRef(r.model) ??
-      (isObj(r.agent) ? modelRef(r.agent.modelId) : undefined) ??
-      (meta ? modelRef(meta.modelId) ?? modelRef(meta.model) : undefined);
+    const ref = isObj(r) ? requestModel(r) : undefined;
     if (ref) {
       return ref;
     }
   }
   return undefined;
+}
+
+/** The model a single request ran on, if recorded. */
+function requestModel(r: Obj): string | undefined {
+  const meta = isObj(r.result) && isObj(r.result.metadata) ? r.result.metadata : undefined;
+  return (
+    modelRef(r.modelId) ??
+    modelRef(r.selectedModel) ??
+    modelRef(r.model) ??
+    (isObj(r.agent) ? modelRef(r.agent.modelId) : undefined) ??
+    (meta ? modelRef(meta.modelId) ?? modelRef(meta.model) : undefined)
+  );
 }
 
 /** Returns the session object (something with a `requests` array) or undefined. */
@@ -577,6 +580,119 @@ function refName(ref: unknown): string | undefined {
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length <= max ? t : t.slice(0, max - 1) + '…';
+}
+
+// ------------------------------------------------------------------ usage per request
+
+/** What one chat request cost-wise looks like: when, which model, how big. No content. */
+export interface RequestUsage {
+  /** When the request finished (start + elapsed time) or was sent, epoch ms; undefined if not recorded. */
+  time?: number;
+  /** Model id, e.g. "copilot/claude-sonnet-4.5". */
+  modelId?: string;
+  /** Display name of the model, e.g. "Claude Sonnet 4.5" (from the response details, else the id). */
+  model?: string;
+  /** Premium request multiplier shown by VS Code ("Claude Sonnet 4.5 • 1x"), if recorded. */
+  multiplier?: number;
+  /** Size weight: characters of prompt + response + tool output (at least 1). */
+  weight: number;
+}
+
+export interface SessionUsage {
+  /** sessionId from the file, if recorded. */
+  id?: string;
+  /** Custom title or first user prompt, one line, max 60 characters. */
+  title?: string;
+  requests: RequestUsage[];
+}
+
+/** "Claude Sonnet 4.5 • 1x" → name and multiplier. Other detail texts are ignored. */
+function parseDetails(v: unknown): { name: string; multiplier: number } | undefined {
+  const m = typeof v === 'string' ? /^\s*(.+?)\s*[•·]\s*(\d+(?:[.,]\d+)?)\s*x\s*$/i.exec(v) : null;
+  if (!m) {
+    return undefined;
+  }
+  const multiplier = Number(m[2].replace(',', '.'));
+  return Number.isFinite(multiplier) && m[1].length <= MAX_MODEL_REF ? { name: m[1], multiplier } : undefined;
+}
+
+function timeOf(v: unknown): number | undefined {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/** Total length of all strings in a (tool result) value, bounded in depth and size. */
+function textLength(v: unknown, depth = 0): number {
+  if (typeof v === 'string') {
+    return v.length;
+  }
+  if (depth > 6) {
+    return 0;
+  }
+  if (Array.isArray(v)) {
+    return v.slice(0, 500).reduce((a: number, x) => a + textLength(x, depth + 1), 0);
+  }
+  if (isObj(v)) {
+    return Object.values(v).slice(0, 200).reduce((a: number, x) => a + textLength(x, depth + 1), 0);
+  }
+  return 0;
+}
+
+/** Display name for a model id: "copilot/claude-sonnet-4.5" → "claude-sonnet-4.5". */
+export function modelDisplayName(id: string): string {
+  return id.replace(/^copilot\//i, '');
+}
+
+/**
+ * Per-request usage facts (time, model, size) of a parsed session. Keeps no
+ * prompt or response text, only lengths.
+ */
+export function extractRequestUsage(session: Obj): RequestUsage[] {
+  const requests = Array.isArray(session.requests) ? session.requests : [];
+  const out: RequestUsage[] = [];
+  const names = new Map<string, string>();
+  for (const r of requests) {
+    if (!isObj(r)) {
+      continue;
+    }
+    const result = isObj(r.result) ? r.result : undefined;
+    const meta = result && isObj(result.metadata) ? result.metadata : undefined;
+    const details = parseDetails(result?.details);
+    const modelId = requestModel(r);
+    if (modelId && details) {
+      names.set(modelId, details.name);
+    }
+    const sent = timeOf(r.timestamp);
+    const elapsed = result && isObj(result.timings) ? result.timings.totalElapsed : undefined;
+    const time = sent !== undefined && typeof elapsed === 'number' && elapsed > 0 ? sent + elapsed : sent;
+    const weight =
+      requestText(r).length +
+      analyzeResponse(r.response).text.length +
+      (meta ? textLength(meta.toolCallResults) + textLength(meta.toolCallRounds) : 0);
+    out.push({ time, modelId, model: details?.name, multiplier: details?.multiplier, weight: Math.max(1, weight) });
+  }
+  // Requests without details (e.g. cancelled) get the name other requests of the same model showed.
+  for (const u of out) {
+    u.model ??= u.modelId ? names.get(u.modelId) ?? modelDisplayName(u.modelId) : undefined;
+  }
+  return out;
+}
+
+/** Parses a session file into per-request usage facts. Never throws. */
+export function parseSessionUsage(text: string): SessionUsage | undefined {
+  try {
+    const session = parseSessionObject(text);
+    if (!session) {
+      return undefined;
+    }
+    const fallbackModel = extractSessionModel(session);
+    const requests = extractRequestUsage(session).map((r) =>
+      r.modelId || !fallbackModel ? r : { ...r, modelId: fallbackModel, model: modelDisplayName(fallbackModel) },
+    );
+    return { id: str(session.sessionId), title: sessionTitle(session, extractTurns(session)), requests };
+  } catch {
+    return undefined;
+  }
 }
 
 // ------------------------------------------------------------------ truncation
