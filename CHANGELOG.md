@@ -1,12 +1,28 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.4.0
 
-- btw: Modus **Auto** (günstigstes verfügbares Modell aus `btw.cheapModels`, nie Premium) neben „wie im Chat“; im Fenster per Modell-Chip umschaltbar, im Dashboard unter Einstellungen › btw; alte `chat.preferredModels` werden übernommen
-- btw: Fenster wahlweise neben dem Editor oder als eigenes Fenster (`btw.openIn`)
-- `/btw` im Chat leitet die Frage über das Tool `#btw` ins btw-Fenster, der Agent arbeitet danach weiter
-- Verlauf: Karte „Verbrauch“ wie `/usage` in Claude Code: Gesamt, Top-Sessions und Verbrauch pro Modell für Heute, 7 Tage oder Monat; geschätzt aus dem lokalen Chat-Verlauf, ohne Prompts zu speichern (`contingentWatcher.usageReport.enabled`); mit Token die offiziellen GitHub-Zahlen pro Modell
-- Übersicht: Kachel „Tagesbudget“ entfällt (steht unter „Heute“); die Reset-Zeile nennt die verbleibenden Arbeitstage
+**Zuverlässigkeit**
+- Auto-Refresh hängt nicht mehr an offenen Benachrichtigungen (Ursache für stundenalte Daten); Schutzschaltung nach 45 s
+- Kein Flackern und keine Unschärfe mehr beim Ansichtswechsel (Ansicht bleibt erhalten, scharfe Darstellung bei 125/150 % Skalierung)
+
+**Credits**
+- Nutzungsbasierte Abrechnung (`token_based_billing`) wird erkannt: überall Credits, Verbrauch exakt aus `credits_used`
+- Klare Meldung, wenn Billing-Daten bei Firmenlizenzen nicht verfügbar sind
+
+**Budget & Streak**
+- Österreichische Feiertage (ein-/ausschaltbar, für jedes Jahr berechnet) zählen als freie Tage
+- Streak: Gespartes darf später verbraucht werden, läuft über Monate weiter, Bestwert, animiertes Symbol in 5 Stufen
+- Übersicht: Kachel „Tagesbudget“ entfällt, Reset-Zeile nennt die verbleibenden Arbeitstage; Status mit Icons statt Punkten
+
+**Verlauf**
+- Einfaches Tracking nach Vorbild WakaTime: Heute, 7-Tage-Balken, „Diese Woche“ pro Branch, Tracking pausierbar (Tickets, Jira-Link und Aufgaben entfernt)
+- Verbrauchsbericht wie `/usage`: Top-Sessions und Verbrauch pro Modell für Heute, 7 Tage oder Monat
+
+**btw**
+- Modus „Auto“ (günstigstes verfügbares Modell, nie Premium) neben „wie im Chat“
+- btw-Fenster neben dem Editor oder als eigenes Fenster
+- `/btw` im Chat leitet die Frage ins btw-Fenster, der Agent arbeitet danach weiter
 
 ## 0.3.0
 
