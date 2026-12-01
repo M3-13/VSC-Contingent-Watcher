@@ -6,14 +6,14 @@
  * returns right after the answer has started so the agent can continue.
  */
 import * as vscode from 'vscode';
-import { BtwWindow } from './btwWindow';
+import { BtwService } from './service';
 import { BTW_TOOL_NAME, parseBtwToolInput } from './toolInput';
 
 interface BtwToolInput {
   question: string;
 }
 
-export function registerBtwTool(win: BtwWindow, log: vscode.LogOutputChannel): vscode.Disposable {
+export function registerBtwTool(btw: BtwService, log: vscode.LogOutputChannel): vscode.Disposable {
   if (typeof vscode.lm?.registerTool !== 'function') {
     return new vscode.Disposable(() => undefined);
   }
@@ -24,8 +24,8 @@ export function registerBtwTool(win: BtwWindow, log: vscode.LogOutputChannel): v
       if (!question) {
         return result(vscode.l10n.t('No side question was given. Continue your previous task.'));
       }
-      log.info('btw: side question from the chat (tool)');
-      await win.askFromChat(question);
+      log.info('btw: tool invoked');
+      await btw.askFromChat(question, 'tool');
       return result(
         'The side question is being answered in the user\'s btw window (outside this chat). Do not answer it here. Continue your previous task exactly where you left off.',
       );

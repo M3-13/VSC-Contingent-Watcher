@@ -104,10 +104,21 @@ test('manifest: every setting is read by the code; every read setting is declare
   }
   assert.ok(reads.size > 10, `found ${reads.size} reads`);
   assert.deepEqual([...reads].filter((k) => !props.includes(k)), [], 'read but not declared');
-  // Defaults in README table match the manifest for a few key settings.
+  // The README settings table documents every (non-deprecated) setting, and
+  // its defaults match the manifest for a few key settings.
   const readme = read('README.md');
-  assert.ok(readme.includes('`contingentWatcher.budget.workDays` | `mon…fri`'));
-  assert.deepEqual(PKG.contributes.configuration.properties['contingentWatcher.budget.workDays'].default, ['mon', 'tue', 'wed', 'thu', 'fri']);
+  const allProps = PKG.contributes.configuration.properties as Record<string, any>;
+  const documented = Object.keys(allProps).filter((k) => !allProps[k].deprecationMessage && !allProps[k].markdownDeprecationMessage);
+  assert.deepEqual(
+    documented.filter((k) => !readme.includes(`| \`${k}\` |`)),
+    [],
+    'settings missing from the README table',
+  );
+  const row = (k: string) => readme.split('\n').find((l) => l.startsWith(`| \`${k}\` |`)) ?? '';
+  assert.deepEqual(allProps['contingentWatcher.budget.workDays'].default, ['mon', 'tue', 'wed', 'thu', 'fri']);
+  assert.ok(row('contingentWatcher.budget.workDays').includes('`["mon","tue","wed","thu","fri"]`'), row('contingentWatcher.budget.workDays'));
+  assert.ok(row('contingentWatcher.refreshIntervalMinutes').includes(`\`${allProps['contingentWatcher.refreshIntervalMinutes'].default}\``));
+  assert.ok(row('contingentWatcher.statusBar.display').includes(`\`${allProps['contingentWatcher.statusBar.display'].default}\``));
 });
 
 test('i18n: every vscode.l10n.t literal and every tip has a German translation with the same placeholders', () => {

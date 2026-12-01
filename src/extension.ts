@@ -22,8 +22,8 @@ import { CopilotOptions } from './copilotOptions';
 import { BillingService } from './billingService';
 import { resolveColor } from './core/appearance';
 import { expectedSurplus } from './core/surplus';
-import { BtwWindow, openBtwWindow } from './btw/btwWindow';
-import { btwModeOf, cheapModelsOf, cleanModelList, openInOf } from './btw/settings';
+import { BtwService } from './btw/service';
+import { btwModeOf, cheapModelsOf, cleanModelList, isIncludedModel, openInOf } from './btw/settings';
 import { migrateBtwSettings } from './btw/migrate';
 import { registerBtwTool } from './btw/tool';
 import { UsageReport } from './usageReport';
@@ -93,6 +93,11 @@ class Controller implements vscode.Disposable {
     this.activity.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
     this.billing.onDidChange(() => this.dashboard?.update(this.model()));
     this.usage.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
+    // Copilot models for the btw "Auto" list (refreshed when Copilot's models change).
+    void this.refreshModels();
+    if (typeof vscode.lm?.onDidChangeChatModels === 'function') {
+      this.disposables.push(vscode.lm.onDidChangeChatModels(() => void this.refreshModels()));
+    }
     this.bar = new StatusBar(this.cfg);
     this.dashboard = new DashboardViewProvider(context.extensionUri, {
       getModel: () => this.model(),
@@ -105,6 +110,25 @@ class Controller implements vscode.Disposable {
       this.view = { kind: 'ok', snap: last, forecast: this.forecast(last) };
     }
     this.render();
+  }
+
+  private availableModels: DashboardModel['settings']['availableModels'] = [];
+  private readonly disposables: vscode.Disposable[] = [];
+
+  private async refreshModels(): Promise<void> {
+    try {
+      const models = await vscode.lm.selectChatModels({ vendor: 'copilot' });
+      const byFamily = new Map<string, { family: string; name: string; free: boolean }>();
+      for (const m of models) {
+        if (!byFamily.has(m.family)) {
+          byFamily.set(m.family, { family: m.family, name: m.name, free: isIncludedModel(m) });
+        }
+      }
+      this.availableModels = [...byFamily.values()].sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      this.availableModels = [];
+    }
+    this.dashboard?.update(this.model());
   }
 
   private get forecastOpts() {
@@ -319,6 +343,7 @@ class Controller implements vscode.Disposable {
         btwCheapModels: cheapModelsOf(own.get<unknown>('btw.cheapModels')),
         btwOpenIn: openInOf(own.get<string>('btw.openIn')),
         btwIncludeChat: own.get<boolean>('btw.includeChat', true) !== false,
+        availableModels: this.availableModels,
         unit: (['credits', 'requests'] as const).find((u) => u === own.get<string>('unit')) ?? 'auto',
         accent: this.cfg.accent,
         statusBarIcon: this.cfg.statusBarIcon,
@@ -553,6 +578,7 @@ class Controller implements vscode.Disposable {
     this.activity.dispose();
     this.usage.dispose();
     this.billing.dispose();
+    this.disposables.forEach((d) => d.dispose());
   }
 }
 
@@ -561,7 +587,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel('Copilot Contingent', { log: true });
   const ctl = new Controller(context, state, log);
   const openDashboard = () => vscode.commands.executeCommand(`${DashboardViewProvider.viewId}.focus`);
-  const btwWindow = new BtwWindow(context, log);
+  const btw = new BtwService(context, log);
   void migrateBtwSettings(log);
 
   context.subscriptions.push(
@@ -571,12 +597,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(DashboardViewProvider.viewId, ctl.dashboard, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    // btw: a side question about the current chat session, answered in our own small
-    // window. From the chat, /btw (prompts/btw.prompt.md) calls the #btw tool, which
-    // routes the question into the same window.
-    btwWindow,
-    registerBtwTool(btwWindow, log),
-    vscode.commands.registerCommand('contingentWatcher.btw', () => openBtwWindow(btwWindow)),
+    // btw: a side question about the current chat session, answered in our own window
+    // or an inline popup. /btw typed in the chat reaches it two ways: the #btw tool
+    // (prompts/btw.prompt.md) and the session watcher (works in every chat mode).
+    btw,
+    registerBtwTool(btw, log),
+    vscode.commands.registerCommand('contingentWatcher.btw', () => btw.openShortcut()),
+    vscode.commands.registerCommand('contingentWatcher.btwInline', () => btw.openInline()),
+    vscode.commands.registerCommand('contingentWatcher.btwInlineAsk', (reply?: vscode.CommentReply) => btw.inline.reply(reply)),
+    vscode.commands.registerCommand('contingentWatcher.btwInlineClose', (thread?: vscode.CommentThread) => btw.inline.close(thread)),
     vscode.commands.registerCommand('contingentWatcher.configureBillingToken', () => ctl.onDashboardCommand('configureBillingToken')),
     vscode.commands.registerCommand('contingentWatcher.showLog', () => log.show()),
     vscode.commands.registerCommand('contingentWatcher.refresh', () => ctl.manualRefresh()),

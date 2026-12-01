@@ -2,7 +2,7 @@
   "name": "copilot-contingent-watcher",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "m3-13",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -223,8 +223,50 @@
         "command": "contingentWatcher.btw",
         "title": "%cmd.btw%",
         "category": "Copilot Contingent"
+      },
+      {
+        "command": "contingentWatcher.btwInline",
+        "title": "%cmd.btwInline%",
+        "category": "Copilot Contingent"
+      },
+      {
+        "command": "contingentWatcher.btwInlineAsk",
+        "title": "%cmd.btwInlineAsk%",
+        "category": "Copilot Contingent"
+      },
+      {
+        "command": "contingentWatcher.btwInlineClose",
+        "title": "%cmd.btwInlineClose%",
+        "category": "Copilot Contingent",
+        "icon": "$(close)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "contingentWatcher.btwInlineAsk",
+          "when": "false"
+        },
+        {
+          "command": "contingentWatcher.btwInlineClose",
+          "when": "false"
+        }
+      ],
+      "comments/commentThread/context": [
+        {
+          "command": "contingentWatcher.btwInlineAsk",
+          "group": "inline",
+          "when": "commentController == contingentWatcher.btw"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "contingentWatcher.btwInlineClose",
+          "group": "navigation",
+          "when": "commentController == contingentWatcher.btw"
+        }
+      ]
+    },
     "chatPromptFiles": [
       {
         "path": "./prompts/btw.prompt.md"
@@ -236,9 +278,14 @@
         "toolReferenceName": "btw",
         "displayName": "%tool.btw.displayName%",
         "userDescription": "%tool.btw.userDescription%",
-        "modelDescription": "Shows the user's side question and its answer in the Copilot Contingent btw window. Call this when the user asks a /btw side question; pass the question verbatim; do not answer it yourself. After calling it, continue your previous task.",
+        "modelDescription": "MUST be called whenever the user's message starts with /btw or asks a \"btw\" side question. It shows the side question and its answer in the user's Copilot Contingent btw window (outside this chat), using this session's context. Pass the text after /btw verbatim as `question`. Do NOT answer the side question yourself and do not repeat it. After calling it, continue your previous task exactly where you left off.",
         "canBeReferencedInPrompt": true,
         "icon": "$(comment-discussion)",
+        "tags": [
+          "btw",
+          "side-question",
+          "copilot-contingent"
+        ],
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -532,11 +579,13 @@
           "type": "string",
           "enum": [
             "side",
-            "window"
+            "window",
+            "inline"
           ],
           "enumDescriptions": [
             "%cfg.btwOpenIn.side%",
-            "%cfg.btwOpenIn.window%"
+            "%cfg.btwOpenIn.window%",
+            "%cfg.btwOpenIn.inline%"
           ],
           "default": "side",
           "markdownDescription": "%cfg.btwOpenIn%"
@@ -608,6 +657,17 @@
         "command": "contingentWatcher.btw",
         "key": "ctrl+alt+shift+b",
         "mac": "cmd+alt+shift+b"
+      },
+      {
+        "command": "contingentWatcher.btwInline",
+        "key": "ctrl+alt+shift+i",
+        "mac": "cmd+alt+shift+i",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "contingentWatcher.btwInlineClose",
+        "key": "escape",
+        "when": "commentEditorFocused && commentController == contingentWatcher.btw"
       }
     ]
   },

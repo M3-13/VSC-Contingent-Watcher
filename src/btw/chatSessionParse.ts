@@ -44,6 +44,8 @@ export interface ParseOptions {
   skipAgentIds?: readonly string[];
   /** Requests whose text starts with one of these prefixes are skipped. */
   skipPrefixes?: readonly string[];
+  /** Skip /btw side questions (typed or as prompt-file reference). */
+  skipBtw?: boolean;
 }
 
 const DEFAULTS = { maxTurns: 8, maxChars: 12000, maxCharsPerMessage: 4000 };
@@ -345,6 +347,9 @@ export function extractTurns(session: Obj, opts: ParseOptions = {}): ChatTurn[] 
     if (user && skipPrefixes.some((p) => user.toLowerCase().startsWith(p))) {
       continue;
     }
+    if (opts.skipBtw && isBtwRequest(r)) {
+      continue;
+    }
     const assistant = analyzeResponse(r.response).text.trim();
     if (!user && !assistant) {
       continue;
@@ -551,7 +556,7 @@ export function touchedFiles(session: Obj, opts: ParseOptions = {}): string[] {
   const out: string[] = [];
   for (let i = requests.length - 1; i >= 0; i--) {
     const r = requests[i];
-    if (!isObj(r) || skipPrefixes.some((p) => requestText(r).trim().toLowerCase().startsWith(p))) {
+    if (!isObj(r) || skipPrefixes.some((p) => requestText(r).trim().toLowerCase().startsWith(p)) || (opts.skipBtw && isBtwRequest(r))) {
       continue;
     }
     const edited = analyzeResponse(r.response).edited;
@@ -770,4 +775,94 @@ export interface SessionCandidate {
 /** The most recently modified working session, or undefined. */
 export function pickWorkingSession<T extends SessionCandidate>(candidates: readonly T[]): T | undefined {
   return [...candidates].sort((a, b) => b.mtime - a.mtime).find((c) => isWorkingSession(c.info));
+}
+
+// ------------------------------------------------------------------ /btw requests
+
+/** "/btw …", "#prompt:btw.prompt.md …", "#prompt:btw …" at the start of the text. */
+const BTW_TEXT = /^\s*(?:\/btw(?:\.prompt\.md)?|#prompt:(?:\S*[\\/])?btw(?:\.prompt\.md)?)(?=\s|$)\s*/i;
+const BTW_REF = /(?:^|[\\/:])btw(?:\.prompt\.md)?$/i;
+
+/** Variables / parts that reference the btw prompt file. */
+function btwReferences(r: Obj): Obj[] {
+  const out: Obj[] = [];
+  const consider = (v: unknown) => {
+    if (!isObj(v)) {
+      return;
+    }
+    const kind = (str(v.kind) ?? '').toLowerCase();
+    if (kind && !/prompt|slash|command/.test(kind)) {
+      return;
+    }
+    const names = [str(v.name), str(v.id), str(v.command), str(v.text)?.replace(/^\//, ''), uriRef(v.value), uriRef(v.uri)];
+    if (names.some((n) => n !== undefined && (n.replace(/^#?prompt:/i, '').replace(/^\//, '').toLowerCase() === 'btw' || BTW_REF.test(n)))) {
+      out.push(v);
+    }
+  };
+  const vars = isObj(r.variableData) && Array.isArray(r.variableData.variables) ? r.variableData.variables : [];
+  vars.forEach(consider);
+  const parts = isObj(r.message) && Array.isArray(r.message.parts) ? r.message.parts : [];
+  parts.forEach(consider);
+  return out;
+}
+
+/** True if the request is a /btw side question (typed, slash command or prompt-file reference). */
+export function isBtwRequest(r: unknown): boolean {
+  return isObj(r) && (BTW_TEXT.test(requestText(r)) || btwReferences(r).length > 0);
+}
+
+/**
+ * The side question of a /btw request (text after the command or prompt-file
+ * reference), or undefined if the request is not a /btw request or has no question.
+ */
+export function btwQuestionOf(r: unknown): string | undefined {
+  if (!isObj(r)) {
+    return undefined;
+  }
+  const text = requestText(r);
+  let q: string | undefined;
+  if (BTW_TEXT.test(text)) {
+    q = text.replace(BTW_TEXT, '');
+  } else {
+    const refs = btwReferences(r);
+    if (!refs.length) {
+      return undefined;
+    }
+    q = text;
+    // Cut the reference out by its range if known, else drop a leading "#…"/"/…" token.
+    const ranges = refs
+      .map((v) => (isObj(v.range) ? v.range : undefined))
+      .filter((x): x is Obj => !!x && typeof x.start === 'number' && typeof x.endExclusive === 'number')
+      .sort((a, b) => (b.start as number) - (a.start as number));
+    for (const rg of ranges) {
+      q = q.slice(0, rg.start as number) + q.slice(rg.endExclusive as number);
+    }
+    if (!ranges.length) {
+      q = q.replace(/^\s*[#/]\S+\s*/, '');
+    }
+  }
+  const out = q.replace(/\s+/g, ' ').trim();
+  return out || undefined;
+}
+
+export interface BtwRequest {
+  /** requestId if recorded, else the request's index. */
+  key: string;
+  question: string;
+  /** Epoch ms, if recorded. */
+  timestamp?: number;
+}
+
+/** All /btw requests of a session, oldest first. */
+export function btwRequests(session: Obj): BtwRequest[] {
+  const requests = Array.isArray(session.requests) ? session.requests : [];
+  const out: BtwRequest[] = [];
+  requests.forEach((r, i) => {
+    const question = btwQuestionOf(r);
+    if (question && isObj(r)) {
+      const ts = typeof r.timestamp === 'number' ? r.timestamp : undefined;
+      out.push({ key: str(r.requestId) ?? `#${i}`, question, timestamp: ts });
+    }
+  });
+  return out;
 }

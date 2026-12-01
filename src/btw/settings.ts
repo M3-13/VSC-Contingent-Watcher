@@ -7,7 +7,7 @@ import { LmInfo } from './modelMatch';
 
 /** "chat": the working session's model. "auto": the cheapest available model from the cheap list. */
 export type BtwMode = 'chat' | 'auto';
-export type BtwOpenIn = 'side' | 'window';
+export type BtwOpenIn = 'side' | 'window' | 'inline';
 
 /** Default for `contingentWatcher.btw.cheapModels`, cheapest first. */
 export const DEFAULT_CHEAP_MODELS: readonly string[] = ['gpt-5-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o', 'claude-haiku', 'gemini-flash'];
@@ -25,7 +25,7 @@ export function btwModeOf(value: unknown): BtwMode {
 }
 
 export function openInOf(value: unknown): BtwOpenIn {
-  return value === 'window' ? 'window' : 'side';
+  return value === 'window' || value === 'inline' ? value : 'side';
 }
 
 /** Trimmed, unique, non-empty strings; undefined if `value` is not a list. */

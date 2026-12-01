@@ -23,7 +23,7 @@ const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
 /** Read at most this many of the newest session files when looking for the working session. */
 const SESSION_CANDIDATES = 8;
 /** /btw (prompt file) turns are side questions, not part of the main conversation. */
-const SKIP = { skipPrefixes: ['/btw'], maxTurns: 8, maxChars: 16000, maxCharsPerMessage: 5000 };
+const SKIP = { skipPrefixes: ['/btw'], skipBtw: true, maxTurns: 8, maxChars: 16000, maxCharsPerMessage: 5000 };
 const MAX_DIFF_FILES = 12;
 const MAX_DIFF_CHARS = 6000;
 const TOUCHED_FILES = 3;
@@ -109,7 +109,7 @@ export async function gatherBtwContext(
 // ------------------------------------------------------------------ chat session
 
 /** Directories where VS Code persists chat sessions for this window. */
-function sessionDirs(ext: vscode.ExtensionContext): vscode.Uri[] {
+export function sessionDirs(ext: vscode.ExtensionContext): vscode.Uri[] {
   if (ext.storageUri) {
     // <workspaceStorage>/<hash>/<extension id> → <workspaceStorage>/<hash>/chatSessions
     return [vscode.Uri.joinPath(ext.storageUri, '..', 'chatSessions')];

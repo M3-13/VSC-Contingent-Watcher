@@ -1530,3 +1530,42 @@ body.vscode-high-contrast-light .icon-btn:hover {
 
 /* Text stays on the normal (non-composited) layer for crisp subpixel rendering:
    no opacity/transform/filter on text containers. */
+
+/* ------------------------------------------------------------ btw: models for "Auto" */
+
+.mlist {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.mrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 4px 2px 8px;
+}
+.mrow + .mrow { border-top: 1px solid var(--hairline); }
+.mrow.off .mname { color: var(--muted); }
+.mrow.missing .mname { text-decoration: line-through; color: var(--muted); }
+.mcheck {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.mcheck input { margin: 0; accent-color: var(--accent); }
+.mname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mfam { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mmove { display: inline-flex; flex: none; }
+.icon-btn.mbtn { width: 22px; height: 22px; }
+.icon-btn.mbtn .i { width: 13px; height: 13px; }
+.icon-btn.mbtn[disabled] { opacity: 0.3; cursor: default; }
+.icon-btn.mbtn[disabled]:hover { background: transparent; }

@@ -7,11 +7,10 @@
  */
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
-import { streamBtwAnswer } from './answer';
-import { gatherBtwContext, readSessionHeader } from './context';
-import { BtwModelSource, btwMode, chooseBtwModel, findBtwModel, resolveBtwModel, setBtwMode } from './model';
-import { SummaryLabels, buildBtwPrompt, describeSummary } from './prompt';
-import { isIncludedModel, openInOf } from './settings';
+import { readSessionHeader } from './context';
+import { BtwModelSource, btwMode, cheapModels, chooseBtwModel, copilotModels, findBtwModel, setBtwMode } from './model';
+import { runBtwQuestion } from './run';
+import { isIncludedModel, matchesCheap, openInOf } from './settings';
 
 type CardStatus = 'thinking' | 'streaming' | 'done' | 'cancelled' | 'error';
 
@@ -84,6 +83,10 @@ export class BtwWindow implements vscode.Disposable {
     this.mediaRoot = vscode.Uri.joinPath(ext.extensionUri, 'media');
     this.disposables.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('contingentWatcher.btw.model')) {
+          // A mode change applies at once; a model picked in the window no longer applies.
+          this.overrideModelId = undefined;
+        }
         if (this.panel && (e.affectsConfiguration('contingentWatcher.btw.model') || e.affectsConfiguration('contingentWatcher.btw.cheapModels'))) {
           void this.refreshHeader();
         }
@@ -233,7 +236,7 @@ export class BtwWindow implements vscode.Disposable {
 
   /** Model menu: same as chat / auto (cheapest) / pick a specific model for this window. */
   private async chooseModel(): Promise<void> {
-    type Item = vscode.QuickPickItem & { action?: 'chat' | 'auto' | 'pick' };
+    type Item = vscode.QuickPickItem & { action?: 'chat' | 'auto' | 'pick' | 'cheap' };
     const mode = btwMode();
     const items: Item[] = [
       {
@@ -248,11 +251,25 @@ export class BtwWindow implements vscode.Disposable {
         detail: vscode.l10n.t('The first available model from contingentWatcher.btw.cheapModels'),
         action: 'auto',
       },
-      { label: '', kind: vscode.QuickPickItemKind.Separator },
-      { label: vscode.l10n.t('Pick a model…'), detail: vscode.l10n.t('Only for this btw window'), action: 'pick' },
+      {
+        label: vscode.l10n.t('Models for Auto…'),
+        detail: vscode.l10n.t('Choose from the available Copilot models'),
+        action: 'cheap',
+      },
     ];
+    if (mode === 'chat') {
+      // A one-off model only makes sense in "Same as chat"; in Auto the cheap list decides.
+      items.push(
+        { label: '', kind: vscode.QuickPickItemKind.Separator },
+        { label: vscode.l10n.t('Pick a model…'), detail: vscode.l10n.t('Only for this btw window'), action: 'pick' },
+      );
+    }
     const pick = await vscode.window.showQuickPick(items, { title: vscode.l10n.t('Model for btw') });
     if (!pick?.action) {
+      return;
+    }
+    if (pick.action === 'cheap') {
+      await chooseCheapModels();
       return;
     }
     if (pick.action === 'pick') {
@@ -296,64 +313,43 @@ export class BtwWindow implements vscode.Disposable {
     };
 
     try {
-      const { ctx, modelId } = await gatherBtwContext(this.ext, { log: (m) => this.log.info(m) });
-      this.sessionModelId = modelId ?? this.sessionModelId;
-      if (cts.token.isCancellationRequested) {
-        card.status = 'cancelled';
-        return;
-      }
-      const pick = await resolveBtwModel(this.ext, this.sessionModelId, this.overrideModelId, (m) => this.log.info(m));
-      if (pick.kind === 'noCheap') {
-        card.status = 'error';
-        card.fix = 'openSettings';
-        card.error =
-          vscode.l10n.t('None of your cheap models is available, so btw did not answer (it never falls back to a premium model).') +
-          ' ' +
-          vscode.l10n.t('Available model families: {0}', pick.families.join(', ') || '–');
-        return;
-      }
-      if (pick.kind !== 'ok') {
-        card.status = 'error';
-        card.error =
-          pick.kind === 'error' ? pick.message : vscode.l10n.t('No model chosen, so btw did not answer. Choose a model and try again.');
-        return;
-      }
-      const prompt = buildBtwPrompt(question, ctx);
-      card.context = describeSummary(prompt.summary, summaryLabels());
-      card.model = pick.model.name;
-      card.free = isIncludedModel(pick.model);
-      card.status = 'streaming';
-      this.header = {
-        ...this.header,
-        title: ctx.session?.title ?? this.header.title,
-        model: chipLabel(pick.source, pick.model.name),
-        modelNote: sourceLabel(pick.source),
-      };
-      this.post({ type: 'header', header: this.header });
-      publish();
-      this.log.info(`btw: asking ${pick.model.name} (${pick.source}) · context: ${card.context}`);
-
-      const res = await streamBtwAnswer(
-        pick.model,
-        prompt,
-        (fragment) => {
-          card.answer += fragment;
-          pending += fragment;
-          timer ??= setTimeout(flush, DELTA_FLUSH_MS);
+      const res = await runBtwQuestion(
+        this.ext,
+        this.log,
+        question,
+        {
+          onStart: (st) => {
+            card.context = st.context;
+            card.model = st.model.name;
+            card.free = st.free;
+            card.status = 'streaming';
+            this.header = {
+              ...this.header,
+              title: st.sessionTitle ?? this.header.title,
+              model: chipLabel(st.source, st.model.name),
+              modelNote: sourceLabel(st.source),
+            };
+            this.post({ type: 'header', header: this.header });
+            publish();
+          },
+          onText: (fragment) => {
+            card.answer += fragment;
+            pending += fragment;
+            timer ??= setTimeout(flush, DELTA_FLUSH_MS);
+          },
         },
         cts.token,
+        { overrideModelId: this.overrideModelId, sessionModelId: this.sessionModelId },
       );
+      this.sessionModelId = res.sessionModelId ?? this.sessionModelId;
       flush();
       if (res.kind === 'error') {
         card.status = 'error';
         card.error = res.message;
-        this.log.warn(`btw: ${res.message}`);
+        card.fix = res.fix;
       } else {
         card.status = res.kind === 'cancelled' ? 'cancelled' : 'done';
       }
-    } catch (err) {
-      card.status = 'error';
-      card.error = err instanceof Error ? err.message : String(err);
     } finally {
       flush();
       cts.dispose();
@@ -399,6 +395,41 @@ export class BtwWindow implements vscode.Disposable {
   }
 }
 
+/** Multi-select of the available models for the "Auto" list (stored as families, order kept). */
+async function chooseCheapModels(): Promise<void> {
+  let models: vscode.LanguageModelChat[];
+  try {
+    models = await copilotModels();
+  } catch (err) {
+    void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    return;
+  }
+  const families = [...new Map(models.map((m) => [m.family, m])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (!families.length) {
+    void vscode.window.showWarningMessage(vscode.l10n.t('No Copilot models are available right now. Sign in to GitHub Copilot Chat to choose them.'));
+    return;
+  }
+  const list = cheapModels();
+  const inList = (f: string) => list.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e));
+  const picked = await vscode.window.showQuickPick(
+    families.map((m) => ({
+      label: m.name,
+      description: m.family + (isIncludedModel(m) ? ` · ${vscode.l10n.t('free')}` : ''),
+      picked: inList(m.family),
+      family: m.family,
+    })),
+    { canPickMany: true, title: vscode.l10n.t('Models for Auto'), placeHolder: vscode.l10n.t('Cheapest first; the first available one answers') },
+  );
+  if (!picked) {
+    return;
+  }
+  const chosen = new Set(picked.map((p) => p.family));
+  // Keep existing entries (and their order) that are still chosen, then add new ones.
+  const kept = list.filter((e) => families.some((m) => chosen.has(m.family) && (m.family.toLowerCase() === e.toLowerCase() || matchesCheap(m.family, e))));
+  const added = [...chosen].filter((f) => !kept.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e)));
+  await vscode.workspace.getConfiguration('contingentWatcher').update('btw.cheapModels', [...kept, ...added], vscode.ConfigurationTarget.Global);
+}
+
 /** Focus back to the chat input (best effort). */
 async function focusChat(): Promise<void> {
   try {
@@ -429,24 +460,7 @@ function chipLabel(source: BtwModelSource, name: string): string {
   return `${mode} · ${name}`;
 }
 
-function summaryLabels(): SummaryLabels {
-  return {
-    sessionOne: vscode.l10n.t('session (1 turn)'),
-    sessionMany: vscode.l10n.t('session ({0} turns)', '{0}'),
-    diffOne: vscode.l10n.t('diff (1 file)'),
-    diffMany: vscode.l10n.t('diff ({0} files)', '{0}'),
-    fileOne: vscode.l10n.t('1 file'),
-    fileMany: vscode.l10n.t('{0} files', '{0}'),
-    editor: vscode.l10n.t('editor'),
-    none: vscode.l10n.t('none'),
-  };
-}
 
-/** Command `contingentWatcher.btw`: opens the window; with a selection, prefills "About the selection: ". */
-export async function openBtwWindow(win: BtwWindow): Promise<void> {
-  const ed = vscode.window.activeTextEditor;
-  await win.open(ed && !ed.selection.isEmpty ? vscode.l10n.t('About the selection: ') : undefined);
-}
 
 /** UI strings for the webview (keys are referenced by media/btw/btw.js). */
 function webviewStrings(): Record<string, string> {

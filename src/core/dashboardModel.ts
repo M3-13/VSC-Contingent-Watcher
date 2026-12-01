@@ -216,8 +216,10 @@ export interface DashboardModel {
     btwModel: 'chat' | 'auto';
     /** Model families btw may use in "auto" mode, cheapest first (prefix match). */
     btwCheapModels: string[];
-    /** Where the btw window opens. */
-    btwOpenIn: 'side' | 'window';
+    /** Where btw answers: beside the editor, own window or inline popup in the editor. */
+    btwOpenIn: 'side' | 'window' | 'inline';
+    /** Copilot chat models available now (for choosing the cheap list); empty if none/unknown. */
+    availableModels: { family: string; name: string; free: boolean }[];
     /** btw may read the current chat session. */
     btwIncludeChat: boolean;
   };
