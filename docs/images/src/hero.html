@@ -21,14 +21,14 @@
   }
   .title { display: flex; align-items: center; justify-content: center; gap: 8px; background: #181818; border-bottom: 1px solid #2b2b2b; font-size: 13px; color: #9d9d9d; position: relative; }
   .title img { width: 16px; height: 16px; position: absolute; left: 14px; top: 9px; }
-  .body { display: grid; grid-template-columns: 48px 336px 1fr; min-height: 0; }
+  .body { display: grid; grid-template-columns: 48px 356px 1fr; min-height: 0; }
   .activity { background: #181818; border-right: 1px solid #2b2b2b; display: flex; flex-direction: column; align-items: center; gap: 22px; padding-top: 14px; }
   .activity svg { width: 24px; height: 24px; color: #858585; }
   .activity .on { color: #e7e7e7; position: relative; }
   .activity .on::before { content: ''; position: absolute; left: -14px; top: -6px; bottom: -6px; width: 2px; background: #0078d4; }
   .side { background: #181818; border-right: 1px solid #2b2b2b; overflow: hidden; display: flex; flex-direction: column; }
   .side-h { height: 35px; flex: none; display: flex; align-items: center; padding: 0 20px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: #bbbbbb; }
-  .side img { width: 320px; display: block; margin: -6px 0 0 8px; }
+  .side img { width: 340px; display: block; margin: -6px 0 0 8px; }
   .editor { display: grid; grid-template-rows: 35px 1fr; min-width: 0; }
   .tabs { display: flex; background: #181818; border-bottom: 1px solid #2b2b2b; }
   .tab { padding: 0 16px; display: flex; align-items: center; font-size: 13px; color: #9d9d9d; border-right: 1px solid #2b2b2b; }
@@ -96,9 +96,9 @@
 <div class="tip"><b>Copilot Contingent</b> — {{status}}
   <div class="bar"><span class="track"><span class="fill used"></span></span>{{usedPct}} % verbraucht</div>
   <div class="bar"><span class="track"><span class="fill month"></span></span>{{monthPct}} % des Monats vergangen</div>
-  <div>Verbleibend: <b>{{remaining}}</b> / {{entitlement}} Anfragen</div>
-  <div>Tagesbudget: <b>{{budget}}</b> Anfragen · dein Tempo: {{pace}}/Tag</div>
-  <div class="muted">Reset am 1. Dez. · Reserve: 20</div>
+  <div>Verbleibend: <b>{{remaining}}</b> / {{entitlement}} {{unit}}</div>
+  <div>Tagesbudget: <b>{{budget}}</b> {{unit}} · dein Tempo: {{pace}}/Tag</div>
+  <div class="muted">Reset am 1. Dez. · Reserve: {{reserve}}</div>
   <hr><span class="link">Dashboard öffnen</span></div>
 </div>
 </body>

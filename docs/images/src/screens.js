@@ -21,6 +21,30 @@ const OUT = path.resolve(__dirname, '..');
 const NOW = Date.UTC(2026, 10, 26, 12); // Thu 26 Nov 2026, 12:00
 const D = 86_400_000;
 const H = 3_600_000;
+/** A usage-based (token_based_billing) account: AI credits per month. */
+/** Sidebar width of the screenshots (wide enough for five-digit credit numbers). */
+const W = 340;
+const ENTITLEMENT = 21_900;
+const PER_DAY = 640;
+const USED = 19 * PER_DAY; // Mon–Fri, 2–26 Nov
+const CREDITS_BODY = {
+  login: 'octocat',
+  copilot_plan: 'pro',
+  quota_reset_date_utc: '2026-12-01T00:00:00.000Z',
+  quota_snapshots: {
+    chat: { unlimited: true, entitlement: 0, remaining: 0 },
+    completions: { unlimited: true, entitlement: 0, remaining: 0 },
+    premium_interactions: {
+      entitlement: ENTITLEMENT,
+      remaining: ENTITLEMENT - USED,
+      credits_used: USED,
+      token_based_billing: true,
+      unlimited: false,
+      overage_count: 0,
+      overage_permitted: true,
+    },
+  },
+};
 
 function loadPlaywright() {
   try {
@@ -51,7 +75,7 @@ async function makeModel(locale, body, globalState) {
   return withFixedDate(async () => {
     const env = mock.createFakeVscode(locale);
     env.config.set('contingentWatcher.budget.workDays', ['mon', 'tue', 'wed', 'thu', 'fri']);
-    env.config.set('contingentWatcher.budget.reserve', 20);
+    env.config.set('contingentWatcher.budget.reserve', 500);
     const stub = mock.stubFetch(() => mock.json(body));
     const ext = mock.loadExtension(env);
     const ctx = mock.fakeContext(env);
@@ -60,7 +84,7 @@ async function makeModel(locale, body, globalState) {
     for (let x = Date.UTC(2026, 10, 1, 12); x <= NOW; x += D) {
       const wd = new Date(x).getUTCDay();
       if (wd > 0 && wd < 6) {
-        used = Math.min(300, used + 10); // 19 work days → 190 used = 110 left
+        used = Math.min(ENTITLEMENT, used + PER_DAY); // 19 work days → 12,160 credits used
       }
       history.push({ t: x, used });
     }
@@ -85,17 +109,17 @@ async function makeModel(locale, body, globalState) {
 const day = (n) => new Date(NOW - n * D).toISOString().slice(0, 10);
 
 function usageRecords() {
-  const r = (d, s, t, m, u, a) => ({ d, s, t, m, u, n: 'requests', a });
+  const r = (d, s, t, m, u, a) => ({ d, s, t, m, u, n: 'credits', a });
   return [
-    r(day(0), 'a', 'Verbrauchsbericht wie /usage', 'Claude Sonnet 4.5', 9, NOW - H),
-    r(day(0), 'b', 'Flaky Webview-Test in der CI', 'GPT-5', 4, NOW - 2 * H),
-    r(day(0), 'b', 'Flaky Webview-Test in der CI', 'Claude Sonnet 4.5', 1, NOW - 2 * H),
-    r(day(0), 'c', 'Feiertage als freie Tage', 'Gemini 2.5 Pro', 3, NOW - 3 * H),
-    r(day(0), '', '', '', 2, NOW - 30 * 60_000),
-    r(day(1), 'd', 'Streak-Symbol in fünf Stufen', 'Claude Sonnet 4.5', 12, NOW - 26 * H),
-    r(day(2), 'e', 'Screenshots im Dark Theme', 'GPT-5', 6, NOW - 50 * H),
-    r(day(3), 'f', 'README auf Deutsch', 'GPT-5', 3, NOW - 74 * H),
-    r(day(6), 'h', 'Zyklus-Archiv umbauen', 'Claude Sonnet 4.5', 2, NOW - 6 * 24 * H),
+    r(day(0), 'a', 'Verbrauchsbericht wie /usage', 'Claude Sonnet 4.5', 522, NOW - H),
+    r(day(0), 'b', 'Flaky Webview-Test in der CI', 'GPT-5', 232, NOW - 2 * H),
+    r(day(0), 'b', 'Flaky Webview-Test in der CI', 'Claude Sonnet 4.5', 58, NOW - 2 * H),
+    r(day(0), 'c', 'Feiertage als freie Tage', 'Gemini 2.5 Pro', 174, NOW - 3 * H),
+    r(day(0), '', '', '', 116, NOW - 30 * 60_000),
+    r(day(1), 'd', 'Streak-Symbol in fünf Stufen', 'Claude Sonnet 4.5', 696, NOW - 26 * H),
+    r(day(2), 'e', 'Screenshots im Dark Theme', 'GPT-5', 348, NOW - 50 * H),
+    r(day(3), 'f', 'README auf Deutsch', 'GPT-5', 174, NOW - 74 * H),
+    r(day(6), 'h', 'Zyklus-Archiv umbauen', 'Claude Sonnet 4.5', 116, NOW - 6 * 24 * H),
   ];
 }
 
@@ -104,11 +128,11 @@ function activity() {
   return {
     version: 3,
     buckets: [
-      bucket(0, 'feature/usage-report', 134, 19),
-      bucket(1, 'feature/usage-report', 170, 12),
-      bucket(2, 'fix/holiday-calendar', 140, 6),
-      bucket(3, 'main', 70, 4),
-      bucket(6, 'docs/readme', 60, 2),
+      bucket(0, 'feature/usage-report', 134, 646),
+      bucket(1, 'feature/usage-report', 170, 408),
+      bucket(2, 'fix/holiday-calendar', 140, 204),
+      bucket(3, 'main', 70, 136),
+      bucket(6, 'docs/readme', 60, 68),
     ],
     commits: [],
     heads: {},
@@ -125,7 +149,7 @@ const DARK = `html{--vscode-font-family:Inter,"Segoe UI",system-ui,sans-serif;--
 --vscode-toolbar-hoverBackground:#5a5d5e50}body{background:#181818;margin:0}`;
 
 async function dashboard(browser, model, tab, file, { height, clip, selector } = {}) {
-  const ctx = await browser.newContext({ timezoneId: 'UTC', locale: 'de-DE', viewport: { width: 320, height: clip || height || 800 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ timezoneId: 'UTC', locale: 'de-DE', viewport: { width: W, height: clip || height || 800 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const p = await ctx.newPage();
   await p.clock.install({ time: new Date(NOW) });
   const css = fs.readFileSync(path.join(ROOT, 'media/dashboard/dashboard.css'), 'utf8');
@@ -141,7 +165,7 @@ async function dashboard(browser, model, tab, file, { height, clip, selector } =
   if (selector) {
     await p.locator(selector).first().screenshot({ path: target });
   } else if (clip) {
-    await p.screenshot({ path: target, clip: { x: 0, y: 0, width: 320, height: clip } });
+    await p.screenshot({ path: target, clip: { x: 0, y: 0, width: W, height: clip } });
   } else {
     await p.screenshot({ path: target, fullPage: true });
   }
@@ -169,7 +193,7 @@ const dataUri = (f, type = 'image/png') => `data:${type};base64,${fs.readFileSyn
 (async () => {
   const pw = loadPlaywright();
   const browser = await pw.chromium.launch();
-  const body = require(path.join(ROOT, 'out', 'test', 'qa-vscode-mock.js')).BODIES.requests(110);
+  const body = CREDITS_BODY;
   const model = await makeModel('de', body, { usageRecords: usageRecords(), activity: activity() });
   model.quota.fetchedAt = NOW - 4 * 60_000;
 
@@ -207,6 +231,8 @@ const dataUri = (f, type = 'image/png') => `data:${type};base64,${fs.readFileSyn
     usedPct: String(Math.round(q.usedPercent)),
     monthPct: String(Math.round(model.forecast.cycleElapsed * 100)),
     pace: nf(model.forecast.burnRate),
+    unit: q.unitLabel,
+    reserve: nf(model.settings.reserve),
   });
 
   fs.unlinkSync(heroSide);
