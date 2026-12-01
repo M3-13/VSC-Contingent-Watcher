@@ -29,8 +29,6 @@ const COMMANDS: Record<DashboardCommand, true> = {
   configureBillingToken: true,
   clearBillingToken: true,
   clearActivity: true,
-  startTask: true,
-  finishTask: true,
   btw: true,
   snoozeCompletions: true,
 };
@@ -38,7 +36,8 @@ const COMMANDS: Record<DashboardCommand, true> = {
 const SETTINGS: Record<DashboardSettingKey, true> = {
   display: true,
   workDays: true,
-  ticketUrl: true,
+  holidays: true,
+  activityPaused: true,
   reserve: true,
   thresholds: true,
   warningsEnabled: true,

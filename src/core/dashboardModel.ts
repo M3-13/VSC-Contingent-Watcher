@@ -57,12 +57,20 @@ export interface DashboardModel {
     buffer: number;
     /** Buffer expressed in days of daily budget (signed). */
     bufferDays: number;
-    /** Consecutive past budget days (excl. today) within the daily budget. */
+    /**
+     * Consecutive finished work days on which cumulative usage stayed within
+     * the cumulative plan (spending saved budget later is fine; reaching the
+     * limit exactly at the end is fine). Continues across months.
+     */
     streakDays: number;
+    /** Longest streak ever. */
+    streakBest: number;
+    /** Streak level 0..5 for the evolving streak symbol (0 = none). */
+    streakTier: number;
     /** Usage per calendar day of the current cycle, oldest first, incl. today. */
     /** estimated = before the first recorded data point (spread linearly). */
     /** exhausted = allowance was already empty at the start of that day. */
-    daily: { date: string; used: number; offDay: boolean; estimated: boolean; exhausted: boolean }[];
+    daily: { date: string; used: number; offDay: boolean; estimated: boolean; exhausted: boolean; holiday?: string }[];
     /** Budget per day for the chart reference line (entitlement / budget days of cycle). */
     planPerDay: number;
     /**
@@ -119,55 +127,44 @@ export interface DashboardModel {
   };
   /** What was worked on and how long it took (per git branch, active time only). */
   /**
-   * What was worked on and how long it took. A work unit ends with a commit
-   * (on any branch, including main), or when a manually started task is
-   * finished. Units with the same ticket id are grouped into one item.
+   * Simple automatic work tracking (WakaTime-style): active editor time and
+   * allowance used per repo + branch and day. No tickets, no manual tasks.
+   * main/master (default branches) are grouped per day, feature branches per week.
    */
   activity: {
     enabled: boolean;
-    /** The unit currently being worked on (not yet committed/finished). */
-    current?: {
-      title: string;
-      ticket?: string;
-      ticketUrl?: string;
-      /** True if started manually via "Start task". */
-      manual: boolean;
-      repo?: string;
-      branch?: string;
-      startedAt: number;
-      activeMinutes: number;
-      used: number;
-    };
-    /** Finished work, newest first. */
-    items: {
+    /** Tracking temporarily paused by the user. */
+    paused: boolean;
+    today: { activeMinutes: number; used: number };
+    /** Last 7 local days, oldest first, incl. today. */
+    days: { date: string; activeMinutes: number; used: number }[];
+    /** This week (last 7 days) by repo/branch, sorted by time desc. */
+    week: {
       id: string;
-      /** Ticket id or first commit subject. */
-      title: string;
-      /** Ticket id if found in commits/branch (e.g. "PROJ-123", "#45"). */
-      ticket?: string;
-      /** Link to the ticket if a ticket URL template is configured. */
-      ticketUrl?: string;
-      /** Commit subjects (newest first, max 5) or the manual task name. */
-      details: string[];
-      kind: 'ticket' | 'commit' | 'manual' | 'legacy';
       repo: string;
+      /** Branch, or "main · Mon" style label for default branches. */
+      label: string;
       branch?: string;
-      /** Epoch ms of first and last activity. */
-      start: number;
-      end: number;
       activeMinutes: number;
-      /** Allowance used while working on it. */
       used: number;
-      commits: number;
+      /** 0..1 of the week's total active time. */
+      share: number;
+      /** Per day breakdown (only days with activity), oldest first. */
+      days: { date: string; activeMinutes: number; used: number }[];
+      /** Latest commit subjects on it (max 3), newest first. */
+      lastCommits: string[];
+      /** Epoch ms of last activity. */
+      lastActive: number;
     }[];
   };
+
 
   settings: {
     display: 'remaining' | 'used' | 'percent' | 'dailyBudget';
     /** Work days (0 = Sunday … 6 = Saturday) the budget is spread over. */
     workDays: number[];
-    /** Ticket link template, e.g. "https://jira.example.com/browse/{id}" (empty = no links). */
-    ticketUrl: string;
+    /** Public holidays counted as days off: none or Austria. */
+    holidays: 'none' | 'AT';
     reserve: number;
     thresholds: number[];
     warningsEnabled: boolean;
@@ -221,8 +218,6 @@ export type DashboardCommand =
   | 'configureBillingToken'
   | 'clearBillingToken'
   | 'clearActivity'
-  | 'startTask'
-  | 'finishTask'
   | 'btw'
   | 'snoozeCompletions';
 
@@ -230,7 +225,8 @@ export type DashboardCommand =
 export type DashboardSettingKey =
   | 'display'
   | 'workDays'
-  | 'ticketUrl'
+  | 'holidays'
+  | 'activityPaused'
   | 'reserve'
   | 'thresholds'
   | 'warningsEnabled'
