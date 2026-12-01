@@ -112,7 +112,12 @@ export class BillingService {
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
       this.log.info(`[billing] GET premium_request/usage → ${res.status}`);
       if (!res.ok) {
-        this.log.warn(`[billing] response: ${(await res.text()).slice(0, 300)}`);
+        const text = (await res.text()).slice(0, 300);
+        this.log.warn(`[billing] response: ${text}`);
+        if (res.status === 403 && /not accessible by personal access token/i.test(text)) {
+          // Company seats (Business/Enterprise) are billed to the organization.
+          throw new Error(vscode.l10n.t('Not available for company-managed Copilot seats: your organization is billed, so per-model data is only visible to its admins.'));
+        }
         throw new Error(res.status === 403 ? vscode.l10n.t('Token lacks the "Plan" (read) permission') : `HTTP ${res.status}`);
       }
       this.fetchedAt = Date.now();

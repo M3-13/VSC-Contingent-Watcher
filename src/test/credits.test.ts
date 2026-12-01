@@ -65,3 +65,37 @@ test('top-level ai_credits object is used', () => {
   assert.equal(s?.unit, 'credits');
   assert.equal(s?.used, 750);
 });
+
+test('token_based_billing response (real shape): premium_interactions in credits, credits_used exact', () => {
+  const body = {
+    token_based_billing: true,
+    copilot_plan: 'enterprise',
+    quota_reset_date_utc: '2027-01-01T00:00:00Z',
+    quota_snapshots: {
+      chat: { entitlement: 0, unlimited: true, token_based_billing: true, credits_used: 0, remaining: 0 },
+      completions: { entitlement: 0, unlimited: true, token_based_billing: true, credits_used: 0, remaining: 0 },
+      premium_interactions: {
+        entitlement: 21900,
+        remaining: 15000,
+        quota_remaining: 15000,
+        percent_remaining: 68.5,
+        unlimited: false,
+        has_quota: true,
+        token_based_billing: true,
+        credits_used: 6900,
+        overage_entitlement: 0,
+        overage_count: 0,
+        overage_permitted: false,
+        quota_id: 'premium_interactions',
+        quota_reset_at: '2027-01-01T00:00:00Z',
+      },
+    },
+  };
+  const s = parseCopilotUser(body, Date.UTC(2026, 11, 1));
+  assert.equal(s?.unit, 'credits');
+  assert.equal(s?.quotaId, 'premium_interactions');
+  assert.equal(s?.entitlement, 21900);
+  assert.equal(s?.used, 6900);
+  assert.equal(s?.remaining, 15000);
+  assert.equal(s?.resetDate, '2027-01-01T00:00:00.000Z');
+});
