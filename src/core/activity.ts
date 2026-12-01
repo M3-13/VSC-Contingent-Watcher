@@ -111,19 +111,22 @@ export function attributesUsage(now: number, lastSignal: number): boolean {
 
 const sameKey = (a: { repo: string; branch?: string }, b: ActivityKey) => a.repo === b.repo && (a.branch ?? '') === (b.branch ?? '');
 
-/** Drops buckets older than KEEP_DAYS and caps the number of buckets and branches. */
+/** Drops data older than KEEP_DAYS and caps the number of buckets and branches (keeps the order). */
 export function prune(s: ActivityState, now: number): ActivityState {
   const oldest = daysBefore(now, KEEP_DAYS - 1);
   const minT = now - KEEP_DAYS * DAY;
-  const buckets = s.buckets
-    .filter((b) => b.day >= oldest)
-    .sort((a, b) => b.lastActive - a.lastActive)
-    .slice(0, MAX_BUCKETS);
-  const commits = s.commits
-    .map((c) => ({ ...c, commits: c.commits.filter((x) => x.t >= minT) }))
-    .filter((c) => c.commits.length > 0)
-    .sort((a, b) => b.commits[0].t - a.commits[0].t)
-    .slice(0, MAX_BRANCHES);
+  let buckets = s.buckets.filter((b) => b.day >= oldest);
+  if (buckets.length > MAX_BUCKETS) {
+    const keep = new Set([...buckets].sort((a, b) => b.lastActive - a.lastActive).slice(0, MAX_BUCKETS));
+    buckets = buckets.filter((b) => keep.has(b));
+  }
+  let commits = s.commits.filter((c) => c.commits.some((x) => x.t >= minT));
+  if (commits.length > MAX_BRANCHES) {
+    commits = commits.slice(0, MAX_BRANCHES);
+  }
+  if (buckets.length === s.buckets.length && commits.length === s.commits.length) {
+    return s;
+  }
   return { ...s, buckets, commits };
 }
 
@@ -136,7 +139,8 @@ function addTo(state: ActivityState, key: ActivityKey, now: number, activeMs: nu
       return b;
     }
     found = true;
-    return { ...b, activeMs: b.activeMs + activeMs, used: b.used + used, lastActive: Math.max(b.lastActive, now) };
+    // Only activity moves lastActive: usage alone must not keep a bucket "recent".
+    return { ...b, activeMs: b.activeMs + activeMs, used: b.used + used, lastActive: activeMs > 0 ? Math.max(b.lastActive, now) : b.lastActive };
   });
   if (!found) {
     buckets.push({ repo: key.repo, branch: key.branch, day, activeMs, used, lastActive: now });

@@ -333,7 +333,7 @@ class Controller implements vscode.Disposable {
         projectedUsed: f.projectedUsed,
         exhaustionDate: f.exhaustionDate?.toISOString(),
       };
-      model.metrics = { ...m, daily: m.daily.map((d) => (d.holiday ? { ...d, holiday: holidayName(d.holiday) } : { ...d, holiday: undefined })) };
+      model.metrics = { ...m, daily: m.daily.map((d) => (d.holiday ? { ...d, holiday: holidayName(d.holiday) } : d)) };
       const unused = this.cfg.surplusHint ? expectedSurplus(snap, f) : undefined;
       if (unused !== undefined) {
         model.surplus = { expectedUnused: unused, message: surplusMessage(snap, unused) };
