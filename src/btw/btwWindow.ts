@@ -9,8 +9,9 @@ import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { streamBtwAnswer } from './answer';
 import { gatherBtwContext, readSessionHeader } from './context';
-import { BtwModelSource, chooseBtwModel, findBtwModel, resolveBtwModel } from './model';
+import { BtwModelSource, btwMode, chooseBtwModel, findBtwModel, resolveBtwModel, setBtwMode } from './model';
 import { SummaryLabels, buildBtwPrompt, describeSummary } from './prompt';
+import { isIncludedModel, openInOf } from './settings';
 
 type CardStatus = 'thinking' | 'streaming' | 'done' | 'cancelled' | 'error';
 
@@ -24,7 +25,11 @@ export interface BtwCard {
   /** e.g. "session (6 turns) · diff (4 files) · 3 files · editor". */
   context?: string;
   model?: string;
+  /** The model is an included (0x) model: doesn't use the allowance. */
+  free?: boolean;
   error?: string;
+  /** How to fix a problem shown in the card. */
+  fix?: 'openSettings';
 }
 
 interface Header {
@@ -49,7 +54,8 @@ type FromWebview =
   | { type: 'stop' }
   | { type: 'copy'; text: string }
   | { type: 'close' }
-  | { type: 'chooseModel' };
+  | { type: 'chooseModel' }
+  | { type: 'openSettings' };
 
 const MAX_QUESTION = 4000;
 const DELTA_FLUSH_MS = 40;
@@ -69,27 +75,43 @@ export class BtwWindow implements vscode.Disposable {
   private seq = 0;
   private readonly mediaRoot: vscode.Uri;
 
+  private readonly disposables: vscode.Disposable[] = [];
+
   constructor(
     private readonly ext: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
   ) {
     this.mediaRoot = vscode.Uri.joinPath(ext.extensionUri, 'media');
+    this.disposables.push(
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (this.panel && (e.affectsConfiguration('contingentWatcher.btw.model') || e.affectsConfiguration('contingentWatcher.btw.cheapModels'))) {
+          void this.refreshHeader();
+        }
+      }),
+    );
   }
 
-  /** Opens (or reveals) the window beside the editor and focuses its input. */
-  async open(prefill?: string): Promise<void> {
-    const focus = { prefill };
+  /**
+   * Opens (or reveals) the window and focuses its input. Placement follows
+   * `contingentWatcher.btw.openIn`: beside the editor, or its own floating window.
+   * With `preserveFocus` (questions sent from the chat) the focus stays where it is.
+   */
+  async open(prefill?: string, preserveFocus = false): Promise<void> {
+    const focus = preserveFocus ? undefined : { prefill };
     if (this.panel) {
-      this.panel.reveal(undefined, false);
-      this.focusInput(focus);
+      this.panel.reveal(undefined, preserveFocus);
+      if (focus) {
+        this.focusInput(focus);
+      }
       void this.refreshHeader();
       return;
     }
+    const ownWindow = openInOf(vscode.workspace.getConfiguration('contingentWatcher').get('btw.openIn')) === 'window';
     const singleGroup = vscode.window.tabGroups.all.length === 1;
     const panel = vscode.window.createWebviewPanel(
       BtwWindow.viewType,
       vscode.l10n.t('btw'),
-      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: preserveFocus && !ownWindow },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [this.mediaRoot] },
     );
     this.panel = panel;
@@ -108,7 +130,18 @@ export class BtwWindow implements vscode.Disposable {
         this.overrideModelId = undefined;
       }
     });
-    if (singleGroup) {
+    if (ownWindow) {
+      // Own floating window: move the new editor out of this window.
+      try {
+        await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+        this.log.info('btw: window moved to its own window');
+      } catch (err) {
+        this.log.warn(`btw: could not move the window (${err instanceof Error ? err.message : String(err)})`);
+      }
+      if (preserveFocus) {
+        await focusChat();
+      }
+    } else if (singleGroup) {
       // Keep the window narrow next to the editor (best effort).
       try {
         await vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ size: 0.68 }, { size: 0.32 }] });
@@ -119,19 +152,21 @@ export class BtwWindow implements vscode.Disposable {
     void this.refreshHeader();
   }
 
+  /**
+   * Asks a question that came from the chat (/btw via the language model tool):
+   * shows the window without taking focus and starts answering. Returns once the
+   * answer has started, not when it is finished.
+   */
+  async askFromChat(question: string): Promise<void> {
+    await this.open(undefined, true);
+    void this.ask(question.trim().slice(0, MAX_QUESTION));
+  }
+
   /** Closes the window and returns focus to the chat input. */
   async close(): Promise<void> {
     this.running?.cancel();
     this.panel?.dispose();
-    try {
-      const commands = await vscode.commands.getCommands(true);
-      const target = ['workbench.action.chat.focusInput', 'workbench.panel.chat.view.copilot.focus'].find((c) => commands.includes(c));
-      if (target) {
-        await vscode.commands.executeCommand(target);
-      }
-    } catch {
-      // best effort
-    }
+    await focusChat();
   }
 
   private async refreshHeader(): Promise<void> {
@@ -140,7 +175,7 @@ export class BtwWindow implements vscode.Disposable {
     const found = await findBtwModel(this.ext, head.modelId, this.overrideModelId);
     this.header = {
       title: head.title,
-      model: found?.model.name,
+      model: found ? chipLabel(found.source, found.model.name) : btwMode() === 'auto' ? vscode.l10n.t('Auto') : undefined,
       modelNote: found ? sourceLabel(found.source) : undefined,
     };
     this.post({ type: 'header', header: this.header });
@@ -184,19 +219,53 @@ export class BtwWindow implements vscode.Disposable {
         case 'close':
           await this.close();
           return;
-        case 'chooseModel': {
-          const m = await chooseBtwModel(this.ext, undefined, this.overrideModelId);
-          if (m) {
-            this.overrideModelId = m.id;
-            this.header = { ...this.header, model: m.name, modelNote: sourceLabel('chosen') };
-            this.post({ type: 'header', header: this.header });
-          }
+        case 'chooseModel':
+          await this.chooseModel();
           return;
-        }
+        case 'openSettings':
+          await vscode.commands.executeCommand('workbench.action.openSettings', 'contingentWatcher.btw');
+          return;
       }
     } catch (err) {
       this.log.error(`btw: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+
+  /** Model menu: same as chat / auto (cheapest) / pick a specific model for this window. */
+  private async chooseModel(): Promise<void> {
+    type Item = vscode.QuickPickItem & { action?: 'chat' | 'auto' | 'pick' };
+    const mode = btwMode();
+    const items: Item[] = [
+      {
+        label: vscode.l10n.t('Same as chat'),
+        description: mode === 'chat' && !this.overrideModelId ? vscode.l10n.t('current') : undefined,
+        detail: vscode.l10n.t('The model of your current chat session'),
+        action: 'chat',
+      },
+      {
+        label: vscode.l10n.t('Auto (cheapest)'),
+        description: mode === 'auto' && !this.overrideModelId ? vscode.l10n.t('current') : undefined,
+        detail: vscode.l10n.t('The first available model from contingentWatcher.btw.cheapModels'),
+        action: 'auto',
+      },
+      { label: '', kind: vscode.QuickPickItemKind.Separator },
+      { label: vscode.l10n.t('Pick a model…'), detail: vscode.l10n.t('Only for this btw window'), action: 'pick' },
+    ];
+    const pick = await vscode.window.showQuickPick(items, { title: vscode.l10n.t('Model for btw') });
+    if (!pick?.action) {
+      return;
+    }
+    if (pick.action === 'pick') {
+      const m = await chooseBtwModel(this.ext, undefined, this.overrideModelId);
+      if (!m) {
+        return;
+      }
+      this.overrideModelId = m.id;
+    } else {
+      this.overrideModelId = undefined;
+      await setBtwMode(pick.action);
+    }
+    await this.refreshHeader();
   }
 
   /** Answers one question; replaces the previous card. */
@@ -234,6 +303,15 @@ export class BtwWindow implements vscode.Disposable {
         return;
       }
       const pick = await resolveBtwModel(this.ext, this.sessionModelId, this.overrideModelId, (m) => this.log.info(m));
+      if (pick.kind === 'noCheap') {
+        card.status = 'error';
+        card.fix = 'openSettings';
+        card.error =
+          vscode.l10n.t('None of your cheap models is available, so btw did not answer (it never falls back to a premium model).') +
+          ' ' +
+          vscode.l10n.t('Available model families: {0}', pick.families.join(', ') || '–');
+        return;
+      }
       if (pick.kind !== 'ok') {
         card.status = 'error';
         card.error =
@@ -243,8 +321,14 @@ export class BtwWindow implements vscode.Disposable {
       const prompt = buildBtwPrompt(question, ctx);
       card.context = describeSummary(prompt.summary, summaryLabels());
       card.model = pick.model.name;
+      card.free = isIncludedModel(pick.model);
       card.status = 'streaming';
-      this.header = { ...this.header, title: ctx.session?.title ?? this.header.title, model: pick.model.name, modelNote: sourceLabel(pick.source) };
+      this.header = {
+        ...this.header,
+        title: ctx.session?.title ?? this.header.title,
+        model: chipLabel(pick.source, pick.model.name),
+        modelNote: sourceLabel(pick.source),
+      };
       this.post({ type: 'header', header: this.header });
       publish();
       this.log.info(`btw: asking ${pick.model.name} (${pick.source}) · context: ${card.context}`);
@@ -311,11 +395,38 @@ export class BtwWindow implements vscode.Disposable {
     this.running?.cancel();
     this.panel?.dispose();
     this.panel = undefined;
+    this.disposables.forEach((d) => d.dispose());
+  }
+}
+
+/** Focus back to the chat input (best effort). */
+async function focusChat(): Promise<void> {
+  try {
+    const commands = await vscode.commands.getCommands(true);
+    const target = ['workbench.action.chat.focusInput', 'workbench.panel.chat.view.copilot.focus'].find((c) => commands.includes(c));
+    if (target) {
+      await vscode.commands.executeCommand(target);
+    }
+  } catch {
+    // best effort
   }
 }
 
 function sourceLabel(source: BtwModelSource): string {
-  return source === 'session' ? vscode.l10n.t('Same model as your session') : vscode.l10n.t('Chosen by you');
+  switch (source) {
+    case 'session':
+      return vscode.l10n.t('Same model as your session');
+    case 'auto':
+      return vscode.l10n.t('Cheapest available model from your list');
+    default:
+      return vscode.l10n.t('Chosen by you');
+  }
+}
+
+/** Model chip text, e.g. "Same as chat · Claude Sonnet 4.5" or "Auto · GPT-5 mini". */
+function chipLabel(source: BtwModelSource, name: string): string {
+  const mode = source === 'session' ? vscode.l10n.t('Same as chat') : source === 'auto' ? vscode.l10n.t('Auto') : vscode.l10n.t('Chosen');
+  return `${mode} · ${name}`;
 }
 
 function summaryLabels(): SummaryLabels {
@@ -357,6 +468,8 @@ function webviewStrings(): Record<string, string> {
     stopped: vscode.l10n.t('Stopped.'),
     context: vscode.l10n.t('Context: {0}'),
     answerReady: vscode.l10n.t('Answer ready'),
+    free: vscode.l10n.t("doesn't use your allowance"),
+    openSettings: vscode.l10n.t('Open settings'),
     emptyTitle: vscode.l10n.t('Ask anything about the current session.'),
     emptyBody: vscode.l10n.t(
       "Answered right away from the chat, the agent's changes and your editor. The agent keeps working, and nothing is added to the chat.",

@@ -23,6 +23,8 @@ import { BillingService } from './billingService';
 import { resolveColor } from './core/appearance';
 import { expectedSurplus } from './core/surplus';
 import { BtwWindow, openBtwWindow } from './btw/btwWindow';
+import { btwModeOf, cheapModelsOf, cleanModelList, openInOf } from './btw/settings';
+import { migrateBtwSettings } from './btw/migrate';
 import { UsageReport } from './usageReport';
 import { usageDelta } from './core/usage';
 
@@ -52,6 +54,10 @@ const SETTING_KEYS: Partial<Record<DashboardSettingKey, string>> = {
   alignment: 'statusBar.alignment',
   apiUrl: 'auth.apiUrl',
   unit: 'unit',
+  btwModel: 'btw.model',
+  btwCheapModels: 'btw.cheapModels',
+  btwOpenIn: 'btw.openIn',
+  btwIncludeChat: 'btw.includeChat',
 };
 
 
@@ -308,6 +314,10 @@ class Controller implements vscode.Disposable {
         refreshIntervalMinutes: this.cfg.refreshIntervalMinutes,
         alignment: this.cfg.alignment,
         apiUrl: own.get<string>('auth.apiUrl', ''),
+        btwModel: btwModeOf(own.get<string>('btw.model')),
+        btwCheapModels: cheapModelsOf(own.get<unknown>('btw.cheapModels')),
+        btwOpenIn: openInOf(own.get<string>('btw.openIn')),
+        btwIncludeChat: own.get<boolean>('btw.includeChat', true) !== false,
         unit: (['credits', 'requests'] as const).find((u) => u === own.get<string>('unit')) ?? 'auto',
         accent: this.cfg.accent,
         statusBarIcon: this.cfg.statusBarIcon,
@@ -517,6 +527,14 @@ class Controller implements vscode.Disposable {
       v = days.map((d) => WEEKDAY_IDS[d]);
     } else if (key === 'unit') {
       v = value === 'credits' || value === 'requests' ? value : 'auto';
+    } else if (key === 'btwModel') {
+      v = btwModeOf(value);
+    } else if (key === 'btwOpenIn') {
+      v = openInOf(value);
+    } else if (key === 'btwIncludeChat') {
+      v = value === true;
+    } else if (key === 'btwCheapModels') {
+      v = cleanModelList(value) ?? [];
     } else if (key === 'thresholds') {
       v = Array.isArray(value)
         ? [...new Set(value.map(Number).filter((n) => Number.isFinite(n) && n > 0 && n <= 100))].sort((a, b) => a - b)
@@ -543,6 +561,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const ctl = new Controller(context, state, log);
   const openDashboard = () => vscode.commands.executeCommand(`${DashboardViewProvider.viewId}.focus`);
   const btwWindow = new BtwWindow(context, log);
+  void migrateBtwSettings(log);
 
   context.subscriptions.push(
     ctl,

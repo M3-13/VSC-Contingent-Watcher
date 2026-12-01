@@ -22,6 +22,7 @@
   /** @type {Record<string, number>} */
   const panelRev = {};
   let addingThreshold = false;
+  let addingModel = false;
   /** @type {ResizeObserver | undefined} */
   let chartObserver;
   let chartWidth = 0;
@@ -1409,7 +1410,54 @@
       </div>`,
     );
 
-    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${account}</div>`;
+    const modelChips = (s.btwCheapModels || [])
+      .map(
+        (m) =>
+          `<span class="tchip tchip-text">${esc(m)}<button class="tchip-x" data-action="removeModel" data-value="${esc(m)}" data-k="pm-${esc(m)}" title="${t(
+            'removeModel',
+            m,
+          )}" aria-label="${t('removeModel', m)}">${icon.close}</button></span>`,
+      )
+      .join('');
+    const addModel = addingModel
+      ? `<span class="tchip tchip-input tchip-input-text"><input type="text" spellcheck="false" autocomplete="off" data-k="model-new" id="model-new" aria-label="${t(
+          'addModel',
+        )}" placeholder="gpt-5-mini"></span>`
+      : `<button class="tchip tchip-add" data-action="addModel" data-k="model-add" title="${t('addModel')}" aria-label="${t('addModel')}">${icon.plus}</button>`;
+    const auto = s.btwModel === 'auto';
+    const btw = group(
+      icon.aside,
+      t('btwGroup'),
+      `<div class="field"><span class="field-label" id="lbl-btwmodel">${t('btwModel')}</span>${segmented(
+        'btwModel',
+        auto ? 'auto' : 'chat',
+        [
+          ['chat', t('btwModelChat')],
+          ['auto', t('btwModelAuto')],
+        ],
+        'lbl-btwmodel',
+      )}<span class="row-hint">${t(auto ? 'btwModelAutoHint' : 'btwModelChatHint')}</span></div>
+      ${
+        auto
+          ? `<div class="field"><span class="field-label" id="lbl-models">${t('btwCheapModels')}<span class="field-hint"> · ${t(
+              'btwCheapModelsHint',
+            )}</span></span><div class="chips" role="group" aria-labelledby="lbl-models">${modelChips}${addModel}</div></div>`
+          : ''
+      }
+      <div class="field"><span class="field-label" id="lbl-btwopen">${t('btwOpenIn')}</span>${segmented(
+        'btwOpenIn',
+        s.btwOpenIn === 'window' ? 'window' : 'side',
+        [
+          ['side', t('btwOpenSide')],
+          ['window', t('btwOpenWindow')],
+        ],
+        'lbl-btwopen',
+      )}</div>
+      ${row('btwIncludeChat', s.btwIncludeChat, t('btwIncludeChat'))}
+      <div class="btn-row"><button class="btn secondary small" data-cmd="btw" data-k="set-btw">${icon.aside}${t('askBtw')}</button></div>`,
+    );
+
+    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${btw}${account}</div>`;
   }
 
   // ---------------------------------------------------------------- accent
@@ -1612,14 +1660,17 @@
       const el = /** @type {HTMLElement | null} */ (app.querySelector(`[data-k="${CSS.escape(key)}"]`));
       if (el) {
         el.focus({ preventScroll: true });
-        if (inputState && el instanceof HTMLInputElement && key !== 'th-new') {
+        if (inputState && el instanceof HTMLInputElement && key !== 'th-new' && key !== 'model-new') {
           el.value = inputState.value;
           safe(() => el.setSelectionRange(inputState.start, inputState.end));
         }
       }
     }
-    if (addingThreshold) {
-      const inp = /** @type {HTMLInputElement | null} */ (document.getElementById('th-new'));
+    for (const [on, id] of [
+      [addingThreshold, 'th-new'],
+      [addingModel, 'model-new'],
+    ]) {
+      const inp = on ? /** @type {HTMLInputElement | null} */ (document.getElementById(id)) : null;
       if (inp && document.activeElement !== inp) {
         inp.focus();
       }
@@ -1722,6 +1773,26 @@
     render();
   }
 
+  /** @param {string} key */
+  function focusKey(key) {
+    const el = app.querySelector(`[data-k="${CSS.escape(key)}"]`);
+    if (el) {
+      /** @type {HTMLElement} */ (el).focus();
+    }
+  }
+
+  function commitModel(input) {
+    const v = input.value.trim();
+    addingModel = false;
+    const list = model.settings.btwCheapModels || [];
+    if (v && !list.includes(v)) {
+      setSetting('btwCheapModels', list.concat(v));
+    } else {
+      render();
+    }
+    focusKey('model-add');
+  }
+
   function commitThreshold(input) {
     const v = Math.round(Number(input.value));
     addingThreshold = false;
@@ -1822,6 +1893,19 @@
         addingThreshold = true;
         render();
         break;
+      case 'addModel':
+        addingModel = true;
+        render();
+        break;
+      case 'removeModel': {
+        const v = el.getAttribute('data-value');
+        setSetting(
+          'btwCheapModels',
+          (model.settings.btwCheapModels || []).filter((x) => x !== v),
+        );
+        focusKey('model-add');
+        break;
+      }
       case 'toggleDay': {
         const d = Number(el.getAttribute('data-value'));
         const cur = model.settings.workDays || [1, 2, 3, 4, 5];
@@ -1858,8 +1942,9 @@
     if (changed) {
       // Switch without re-rendering: toggle the panels, fill the target only if stale.
       ui.scroll[ui.tab] = window.scrollY;
-      if (addingThreshold) {
+      if (addingThreshold || addingModel) {
         addingThreshold = false;
+        addingModel = false;
         panelRev.settings = -1;
       }
       ui.tab = id;
@@ -1917,6 +2002,18 @@
 
   app.addEventListener('keydown', (ev) => {
     const el = /** @type {HTMLElement} */ (ev.target);
+    if (el.id === 'model-new') {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        commitModel(el);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        addingModel = false;
+        render();
+        focusKey('model-add');
+      }
+      return;
+    }
     if (el.id === 'th-new') {
       if (ev.key === 'Enter') {
         ev.preventDefault();
@@ -1978,6 +2075,8 @@
       const el = /** @type {HTMLElement} */ (ev.target);
       if (el && el.id === 'th-new' && addingThreshold) {
         commitThreshold(el);
+      } else if (el && el.id === 'model-new' && addingModel) {
+        commitModel(el);
       }
     },
     true,

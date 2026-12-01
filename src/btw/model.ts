@@ -1,18 +1,41 @@
 /**
- * Which model answers a btw side question: a model picked in the btw window
- * (for as long as it is open), else the model of the working chat session,
- * else the model chosen for btw before (remembered), else ask once with a
- * QuickPick and remember. Never picks a model silently.
+ * Which model answers a btw side question:
+ * 1. a model picked once in the btw window (for as long as it is open);
+ * 2. `contingentWatcher.btw.model` = "auto": the first available model from
+ *    `contingentWatcher.btw.cheapModels` (never a premium fallback);
+ * 3. "chat" (default): the model of the working chat session, else the model
+ *    chosen for btw before (remembered), else ask once with a QuickPick.
+ * Never picks a model silently.
  */
 import * as vscode from 'vscode';
-import { matchModel } from './modelMatch';
+import { availableFamilies, matchModel } from './modelMatch';
+import { BtwMode, btwModeOf, cheapModelsOf, chooseCheapModel } from './settings';
 
-export type BtwModelSource = 'session' | 'chosen';
+export type BtwModelSource = 'session' | 'chosen' | 'auto';
 
 export type BtwModelResult =
   | { kind: 'ok'; model: vscode.LanguageModelChat; source: BtwModelSource }
   | { kind: 'notChosen' }
+  /** Auto mode: no model from the cheap list is available. */
+  | { kind: 'noCheap'; families: string[] }
   | { kind: 'error'; message: string };
+
+export function btwMode(): BtwMode {
+  return btwModeOf(vscode.workspace.getConfiguration('contingentWatcher').get<string>('btw.model'));
+}
+
+export function cheapModels(): string[] {
+  return cheapModelsOf(vscode.workspace.getConfiguration('contingentWatcher').get<unknown>('btw.cheapModels'));
+}
+
+/** Writes the mode to the user settings (and to the workspace if it overrides it there). */
+export async function setBtwMode(mode: BtwMode): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('contingentWatcher');
+  await cfg.update('btw.model', mode, vscode.ConfigurationTarget.Global);
+  if (cfg.inspect('btw.model')?.workspaceValue !== undefined) {
+    await cfg.update('btw.model', mode, vscode.ConfigurationTarget.Workspace);
+  }
+}
 
 const STATE_KEY = 'contingentWatcher.btw.chosenModel';
 
@@ -42,21 +65,27 @@ function remembered(ext: vscode.ExtensionContext): RememberedModel | undefined {
   return v && typeof v.id === 'string' && typeof v.family === 'string' ? v : undefined;
 }
 
-/** Without asking: the override, the session's model or the remembered one. */
+/** Without asking: the override, the cheapest model (auto), the session's model or the remembered one. */
 export async function findBtwModel(
   ext: vscode.ExtensionContext,
   sessionModelId: string | undefined,
   overrideId?: string,
+  models?: vscode.LanguageModelChat[],
 ): Promise<{ model: vscode.LanguageModelChat; source: BtwModelSource } | undefined> {
-  let models: vscode.LanguageModelChat[];
-  try {
-    models = await copilotModels();
-  } catch {
-    return undefined;
+  if (!models) {
+    try {
+      models = await copilotModels();
+    } catch {
+      return undefined;
+    }
   }
   const over = overrideId ? models.find((m) => m.id === overrideId) : undefined;
   if (over) {
     return { model: over, source: 'chosen' };
+  }
+  if (btwMode() === 'auto') {
+    const cheap = chooseCheapModel(models, cheapModels());
+    return cheap ? { model: cheap, source: 'auto' } : undefined;
   }
   const fromSession = matchModel(models, sessionModelId);
   if (fromSession) {
@@ -83,9 +112,13 @@ export async function resolveBtwModel(
   if (models.length === 0) {
     return { kind: 'error', message: noModelsMessage() };
   }
-  const found = await findBtwModel(ext, sessionModelId, overrideId);
+  const found = await findBtwModel(ext, sessionModelId, overrideId, models);
   if (found) {
     return { kind: 'ok', ...found };
+  }
+  if (btwMode() === 'auto' && !overrideId) {
+    log('btw: no model from contingentWatcher.btw.cheapModels is available');
+    return { kind: 'noCheap', families: availableFamilies(models) };
   }
   log(sessionModelId ? `btw: session model ${sessionModelId} is not available here` : 'btw: session model not detected');
   const picked = await chooseBtwModel(ext, models);
