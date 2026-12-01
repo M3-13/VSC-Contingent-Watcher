@@ -417,6 +417,196 @@ test('commands: every manifest command is registered and runs; no askSparsam', a
   assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
 });
 
+// ------------------------------------------------------------------ btw: /btw from the chat, auto mode, inline
+
+const SESSIONS = '/tmp/emptyWindowChatSessions';
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function waitFor(cond: () => boolean, ms = 2000): Promise<void> {
+  const end = performance.now() + ms;
+  while (!cond() && performance.now() < end) {
+    await sleep(15);
+  }
+}
+function writeSession(b: Boot, name: string, data: unknown, mtime = Date.now()): void {
+  b.env.files.set(`${SESSIONS}/${name}`, { data: typeof data === 'string' ? data : JSON.stringify(data), mtime });
+}
+function fireSession(b: Boot, name: string): void {
+  for (const w of b.env.fsWatchers) {
+    w.change.fire(b.env.vscode.Uri.file(`${SESSIONS}/${name}`));
+  }
+}
+const mainReq = (text: string, extra: Record<string, unknown> = {}) => ({
+  requestId: `r-${text}`,
+  message: { text },
+  response: [{ value: 'done' }],
+  modelId: 'copilot/claude-sonnet-4.5',
+  ...extra,
+});
+/** The working session: real work, model Claude Sonnet 4.5. */
+const MAIN = { requests: [mainReq('Refactor the parser')] };
+function fakeEditor(b: Boot) {
+  const lines = ['const a = 1;', 'const b = 2;', 'export function parse() {}'];
+  return {
+    document: {
+      uri: b.env.vscode.Uri.file('/w/src/app.ts'),
+      languageId: 'typescript',
+      isUntitled: false,
+      lineCount: lines.length,
+      lineAt: (i: number) => ({ text: lines[i] }),
+      getText: () => lines.join('\n'),
+    },
+    selection: { isEmpty: true, active: { line: 2 }, start: { line: 2 }, end: { line: 2 } },
+  };
+}
+async function windowAsk(b: Boot, question: string): Promise<void> {
+  const panel = b.env.webviewPanels.at(-1);
+  if (!panel.webview.posted.some((m: any) => m.type === 'init')) {
+    panel.webview.send({ type: 'ready' });
+    await tick();
+  }
+  const n = b.env.lmRequests.length;
+  panel.webview.send({ type: 'ask', question });
+  await waitFor(() => b.env.lmRequests.length > n);
+}
+const lastCard = (panel: any) =>
+  [panel.webview.posted.find((m: any) => m.type === 'init')?.card, ...panel.webview.posted.filter((m: any) => m.type === 'card').map((m: any) => m.card)]
+    .filter(Boolean)
+    .at(-1);
+
+test('btw: /btw typed in the chat is detected in the session file (JSON) and answered in the btw window', async (t) => {
+  const b = await boot(t, { models: ['claude-sonnet-4.5', 'gpt-5-mini'] });
+  // A session that existed before VS Code started, with an old /btw: ignored.
+  writeSession(b, 'main.json', { requests: [...MAIN.requests, mainReq('/btw an old question')] }, Date.now() - 60_000);
+  fireSession(b, 'main.json');
+  await sleep(400);
+  assert.equal(b.env.webviewPanels.length, 0, 'old /btw is not replayed');
+  // A new /btw request in the same session → our window, focus stays in the chat.
+  writeSession(b, 'main.json', { requests: [...MAIN.requests, mainReq('/btw an old question'), mainReq('/btw what does the parser do?')] });
+  fireSession(b, 'main.json');
+  await waitFor(() => b.env.webviewPanels.length > 0);
+  const panel = b.env.webviewPanels[0];
+  assert.equal(panel.viewType, 'contingentWatcher.btw');
+  assert.equal(panel.showOptions.preserveFocus, true);
+  panel.webview.send({ type: 'ready' });
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).question, 'what does the parser do?');
+  assert.ok(b.env.logs.some((l) => /detected \/btw in session main\.json/.test(l)));
+  // The same /btw via the tool right after: deduplicated.
+  const n = b.env.lmRequests.length;
+  await b.env.tools.get('contingent_btw').invoke({ input: { question: 'What does the parser do' } }, {});
+  await sleep(50);
+  assert.equal(b.env.lmRequests.length, n, 'no second answer');
+  assert.ok(b.env.logs.some((l) => /btw: deduped \(tool\)/.test(l)));
+  assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
+});
+
+test('btw: /btw as prompt-file reference in a new JSONL session is detected', async (t) => {
+  const b = await boot(t, { models: ['gpt-5-mini'] });
+  const req = {
+    requestId: 'p1',
+    message: { text: '#prompt:btw.prompt.md why is the build red?', parts: [{ kind: 'text', text: '#prompt:btw.prompt.md why is the build red?' }] },
+    variableData: {
+      variables: [{ kind: 'promptFile', id: 'prompt:btw', name: 'prompt:btw.prompt.md', value: { scheme: 'file', path: '/ext/prompts/btw.prompt.md' }, range: { start: 0, endExclusive: 21 } }],
+    },
+    response: [],
+  };
+  const jsonl = [{ kind: 0, v: { requests: [] } }, { kind: 2, k: ['requests'], v: [req] }].map((l) => JSON.stringify(l)).join('\n');
+  writeSession(b, 'new.jsonl', jsonl);
+  for (const w of b.env.fsWatchers) {
+    w.create.fire(b.env.vscode.Uri.file(`${SESSIONS}/new.jsonl`));
+  }
+  await waitFor(() => b.env.webviewPanels.length > 0);
+  const panel = b.env.webviewPanels[0];
+  panel.webview.send({ type: 'ready' });
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).question, 'why is the build red?');
+});
+
+test('btw: mode "auto" wins at every entry point (never the chat model); "chat" uses the session model', async (t) => {
+  const b = await boot(t, {
+    models: ['claude-sonnet-4.5', 'gpt-5-mini'],
+    config: { 'contingentWatcher.btw.model': 'auto' },
+  });
+  writeSession(b, 'main.json', MAIN, Date.now() - 60_000);
+  // 1. Shortcut window.
+  await b.env.commands.get('contingentWatcher.btw')!();
+  await windowAsk(b, 'q1 shortcut');
+  // 2. Dashboard "Ask btw" → same window.
+  await b.dashboard().send({ type: 'command', command: 'btw' });
+  await windowAsk(b, 'q2 dashboard');
+  // 3. #btw tool.
+  let n = b.env.lmRequests.length;
+  await b.env.tools.get('contingent_btw').invoke({ input: { question: 'q3 tool' } }, {});
+  await waitFor(() => b.env.lmRequests.length > n);
+  // 4. /btw detected in the session.
+  n = b.env.lmRequests.length;
+  writeSession(b, 'main.json', { requests: [...MAIN.requests, mainReq('/btw q4 session')] });
+  fireSession(b, 'main.json');
+  await waitFor(() => b.env.lmRequests.length > n);
+  // 5. Inline popup.
+  b.env.vscode.window.activeTextEditor = fakeEditor(b);
+  n = b.env.lmRequests.length;
+  b.env.config.set('contingentWatcher.btw.openIn', 'inline');
+  await b.env.tools.get('contingent_btw').invoke({ input: { question: 'q5 inline' } }, {});
+  await waitFor(() => b.env.lmRequests.length > n);
+  assert.equal(b.env.lmRequests.length, 5, 'five answers');
+  assert.deepEqual(
+    b.env.lmRequests.map((r) => r.model),
+    ['gpt-5-mini', 'gpt-5-mini', 'gpt-5-mini', 'gpt-5-mini', 'gpt-5-mini'],
+  );
+  // Switching to "chat" applies immediately: the session's model answers.
+  b.env.config.set('contingentWatcher.btw.model', 'chat');
+  b.env.config.set('contingentWatcher.btw.openIn', 'side');
+  b.env.fireConfigChange(['contingentWatcher.btw.model']);
+  await windowAsk(b, 'q6 chat mode');
+  assert.equal(b.env.lmRequests.at(-1)!.model, 'claude-sonnet-4.5');
+  // And back to auto.
+  b.env.config.set('contingentWatcher.btw.model', 'auto');
+  b.env.fireConfigChange(['contingentWatcher.btw.model']);
+  await windowAsk(b, 'q7 auto again');
+  assert.equal(b.env.lmRequests.at(-1)!.model, 'gpt-5-mini');
+});
+
+test('btw: auto never falls back to a premium model', async (t) => {
+  const b = await boot(t, { models: ['claude-sonnet-4.5', 'gpt-5'], config: { 'contingentWatcher.btw.model': 'auto' } });
+  await b.env.commands.get('contingentWatcher.btw')!();
+  const panel = b.env.webviewPanels[0];
+  panel.webview.send({ type: 'ready' });
+  await tick();
+  panel.webview.send({ type: 'ask', question: 'anything' });
+  await waitFor(() => lastCard(panel)?.status === 'error');
+  assert.equal(b.env.lmRequests.length, 0, 'no request sent');
+  assert.equal(lastCard(panel).fix, 'openSettings');
+  assert.match(lastCard(panel).error, /never falls back to a premium model/);
+});
+
+test('btw inline popup: at the cursor, answer streamed into the thread, reply asks again, close disposes; no editor → window', async (t) => {
+  const b = await boot(t, { models: ['gpt-5-mini'], config: { 'contingentWatcher.btw.openIn': 'inline' } });
+  b.env.vscode.window.activeTextEditor = fakeEditor(b);
+  await b.env.commands.get('contingentWatcher.btwInline')!();
+  const thread = b.env.commentThreads[0];
+  assert.ok(thread, 'thread created');
+  assert.equal(thread.range.start.line, 2);
+  assert.equal(thread.canReply, true);
+  assert.equal(thread.collapsibleState, 1);
+  assert.deepEqual(thread.comments, []);
+  await b.env.commands.get('contingentWatcher.btwInlineAsk')!({ thread, text: 'what is parse()?' });
+  assert.equal(thread.comments.length, 2);
+  assert.equal(thread.comments[0].body, 'what is parse()?');
+  assert.match(thread.comments[1].body.value, /^ok/);
+  assert.match(thread.comments[1].body.value, /gpt-5-mini · doesn't use your allowance/);
+  await b.env.commands.get('contingentWatcher.btwInlineClose')!(thread);
+  assert.equal(thread.disposed, true);
+  // The shortcut in "inline" mode opens the popup, not the window.
+  await b.env.commands.get('contingentWatcher.btw')!();
+  assert.equal(b.env.commentThreads.length, 2);
+  assert.equal(b.env.webviewPanels.length, 0);
+  // Without a text editor: the side window instead.
+  b.env.vscode.window.activeTextEditor = undefined;
+  await b.env.tools.get('contingent_btw').invoke({ input: { question: 'no editor here' } }, {});
+  assert.equal(b.env.webviewPanels.length, 1);
+});
+
 test('btw tool (#btw): /btw from the chat is answered in the btw window, focus stays in the chat', async (t) => {
   const b = await boot(t);
   const decl = PKG.contributes.languageModelTools.find((x: any) => x.name === 'contingent_btw');

@@ -112,10 +112,17 @@ class Position {
   ) {}
 }
 class Range {
-  constructor(
-    readonly start: Position,
-    readonly end: Position,
-  ) {}
+  readonly start: Position;
+  readonly end: Position;
+  constructor(a: Position | number, b: Position | number, c?: number, d?: number) {
+    if (typeof a === 'number') {
+      this.start = new Position(a, b as number);
+      this.end = new Position(c ?? a, d ?? (b as number));
+    } else {
+      this.start = a;
+      this.end = b as Position;
+    }
+  }
 }
 class Location {
   constructor(
