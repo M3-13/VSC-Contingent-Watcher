@@ -22,7 +22,7 @@ import { CopilotOptions } from './copilotOptions';
 import { BillingService } from './billingService';
 import { resolveColor } from './core/appearance';
 import { expectedSurplus } from './core/surplus';
-import { BtwWindow, openBtwWindow } from './btw/btwWindow';
+import { BtwService } from './btw/service';
 import { btwModeOf, cheapModelsOf, cleanModelList, openInOf } from './btw/settings';
 import { migrateBtwSettings } from './btw/migrate';
 import { registerBtwTool } from './btw/tool';
@@ -561,7 +561,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel('Copilot Contingent', { log: true });
   const ctl = new Controller(context, state, log);
   const openDashboard = () => vscode.commands.executeCommand(`${DashboardViewProvider.viewId}.focus`);
-  const btwWindow = new BtwWindow(context, log);
+  const btw = new BtwService(context, log);
   void migrateBtwSettings(log);
 
   context.subscriptions.push(
@@ -571,12 +571,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(DashboardViewProvider.viewId, ctl.dashboard, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    // btw: a side question about the current chat session, answered in our own small
-    // window. From the chat, /btw (prompts/btw.prompt.md) calls the #btw tool, which
-    // routes the question into the same window.
-    btwWindow,
-    registerBtwTool(btwWindow, log),
-    vscode.commands.registerCommand('contingentWatcher.btw', () => openBtwWindow(btwWindow)),
+    // btw: a side question about the current chat session, answered in our own window
+    // or an inline popup. /btw typed in the chat reaches it two ways: the #btw tool
+    // (prompts/btw.prompt.md) and the session watcher (works in every chat mode).
+    btw,
+    registerBtwTool(btw, log),
+    vscode.commands.registerCommand('contingentWatcher.btw', () => btw.openShortcut()),
+    vscode.commands.registerCommand('contingentWatcher.btwInline', () => btw.openInline()),
+    vscode.commands.registerCommand('contingentWatcher.btwInlineAsk', (reply?: vscode.CommentReply) => btw.inline.reply(reply)),
+    vscode.commands.registerCommand('contingentWatcher.btwInlineClose', (thread?: vscode.CommentThread) => btw.inline.close(thread)),
     vscode.commands.registerCommand('contingentWatcher.configureBillingToken', () => ctl.onDashboardCommand('configureBillingToken')),
     vscode.commands.registerCommand('contingentWatcher.showLog', () => log.show()),
     vscode.commands.registerCommand('contingentWatcher.refresh', () => ctl.manualRefresh()),

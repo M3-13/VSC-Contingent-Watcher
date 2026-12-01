@@ -1,10 +1,11 @@
 /**
  * Which model answers a btw side question:
- * 1. a model picked once in the btw window (for as long as it is open);
- * 2. `contingentWatcher.btw.model` = "auto": the first available model from
- *    `contingentWatcher.btw.cheapModels` (never a premium fallback);
- * 3. "chat" (default): the model of the working chat session, else the model
- *    chosen for btw before (remembered), else ask once with a QuickPick.
+ * - `contingentWatcher.btw.model` = "auto": ONLY the first available model from
+ *   `contingentWatcher.btw.cheapModels` (never the session's model, never a
+ *   premium fallback);
+ * - "chat" (default): a model picked once in the btw window (while it is open),
+ *   else the working session's model, else the model chosen for btw before
+ *   (remembered), else ask once with a QuickPick.
  * Never picks a model silently.
  */
 import * as vscode from 'vscode';
@@ -79,13 +80,15 @@ export async function findBtwModel(
       return undefined;
     }
   }
-  const over = overrideId ? models.find((m) => m.id === overrideId) : undefined;
-  if (over) {
-    return { model: over, source: 'chosen' };
-  }
+  // The configured mode always wins: in "auto" only the cheap list counts
+  // (never the session's model, a remembered or a picked model).
   if (btwMode() === 'auto') {
     const cheap = chooseCheapModel(models, cheapModels());
     return cheap ? { model: cheap, source: 'auto' } : undefined;
+  }
+  const over = overrideId ? models.find((m) => m.id === overrideId) : undefined;
+  if (over) {
+    return { model: over, source: 'chosen' };
   }
   const fromSession = matchModel(models, sessionModelId);
   if (fromSession) {
@@ -116,7 +119,7 @@ export async function resolveBtwModel(
   if (found) {
     return { kind: 'ok', ...found };
   }
-  if (btwMode() === 'auto' && !overrideId) {
+  if (btwMode() === 'auto') {
     log('btw: no model from contingentWatcher.btw.cheapModels is available');
     return { kind: 'noCheap', families: availableFamilies(models) };
   }
