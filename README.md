@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <em>Keep an eye on your GitHub Copilot quota (premium requests or AI credits) and make it last until the end of the month.</em>
+  <em>Keep an eye on your GitHub Copilot quota (AI credits, or premium requests on legacy plans) and make it last until the end of the month.</em>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
   <img src="docs/images/hero.png" width="900" alt="VS Code mit dem Copilot-Contingent-Dashboard in der Seitenleiste und dem Kontingent in der Statusleiste samt Tooltip">
 </p>
 
-**Copilot Contingent Watcher** zeigt dein GitHub-Copilot-Kontingent direkt in der Statusleiste, rechnet ein Tagesbudget bis zum Reset aus und warnt dich, bevor es eng wird. Ein Dashboard in der Seitenleiste zeigt Tempo, Prognose, Verlauf und Spartipps. Mit **btw** stellst du eine kurze Nebenfrage, ohne deinen Chat zu unterbrechen.
+**Copilot Contingent Watcher** zeigt deine GitHub-Copilot-AI-Credits direkt in der Statusleiste, rechnet ein Tagesbudget bis zum Reset aus und warnt dich, bevor es eng wird. Ein Dashboard in der Seitenleiste zeigt Tempo, Prognose, Verlauf und Spartipps. Mit **btw** stellst du eine kurze Nebenfrage, ohne deinen Chat zu unterbrechen.
 
 ## Inhalt
 
@@ -41,7 +41,7 @@
 - 🕒 **Verlauf:** aktive Zeit und Verbrauch pro Repository und Branch, dazu ein Verbrauchsbericht pro Chat-Session und Modell
 - 💬 **btw:** eine Nebenfrage neben dem Chat, auch während der Agent arbeitet
 - 🔔 **Warnungen:** bei Schwellenwerten, zu hohem Tempo und bevor Kontingent ungenutzt verfällt
-- 💳 **Credits oder Anfragen:** erkennt die nutzungsbasierte Abrechnung (AI Credits) automatisch
+- 💳 **AI-Credits:** erkennt die nutzungsbasierte Abrechnung automatisch; ältere Pläne mit Premium-Anfragen funktionieren weiterhin
 - 🔒 **Lokal:** nutzt die GitHub-Anmeldung von VS Code, speichert keinen Token und sendet keine Telemetrie
 - 🌍 Deutsch und Englisch
 
@@ -74,7 +74,7 @@ Eine geführte Einführung findest du unter *Hilfe › Erste Schritte* (Walkthro
 ## Funktionen
 
 <p align="center">
-  <img src="docs/images/overview.png" width="200" alt="Übersicht im Dashboard: Tachometer mit 110 von 300 Anfragen, Status Im Plan, Kacheln für Heute, Tempo, Puffer, Bedarf und Serie sowie das Tagesdiagramm">&nbsp;
+  <img src="docs/images/overview.png" width="200" alt="Übersicht im Dashboard: Tachometer mit 9.740 von 21.900 Credits, Status Im Plan, Kacheln für Heute, Tempo, Puffer, Bedarf und Serie sowie das Tagesdiagramm">&nbsp;
   <img src="docs/images/history.png" width="200" alt="Verlauf: aktive Zeit heute, Balken der letzten 7 Tage, Diese Woche pro Branch, Monatsrückblick und Verbrauch pro Session und Modell">&nbsp;
   <img src="docs/images/tips.png" width="200" alt="Tipps-Tab: Spartipps passend zur aktuellen Lage und die Karte Nebenfragen mit btw">&nbsp;
   <img src="docs/images/settings.png" width="200" alt="Einstellungen im Dashboard: Anzeige, Widget-Stil, Farben, Arbeitstage und Feiertage">
@@ -88,7 +88,7 @@ Die Übersicht beantwortet eine Frage: **Komme ich bis zum Reset aus?**
 - **Widget** mit dem verbleibenden Kontingent, dem Plan-Marker („so viel sollte heute noch übrig sein“), dem Status (*Im Plan*, *Schneller als geplant*, *Reicht nicht bis zum Reset*, *Kontingent aufgebraucht*) und dem Reset mit den verbleibenden Arbeitstagen
 - **Heute:** Verbrauch seit Mitternacht im Verhältnis zum Tagesbudget
 - **Tempo:** dein Verbrauch pro Arbeitstag im Vergleich zum Plan
-- **Puffer:** wie weit du vor oder hinter dem Plan liegst, in Anfragen und Tagen
+- **Puffer:** wie weit du vor oder hinter dem Plan liegst, in Credits und Tagen
 - **Bedarf (geschätzt):** wie viel dein Monat bei deinem Tempo braucht, auch wenn das Kontingent schon leer ist, und wie viel pro Tag gereicht hätte
 - **Serie:** Arbeitstage in Folge, an denen dein Gesamtverbrauch im Plan lag. Gespartes darf später verbraucht werden, die Serie läuft über Monatsgrenzen weiter
 - **Verbrauch pro Tag:** Balken für jeden Tag des Zyklus mit Plan-Linie, freien Tagen und Feiertagen
@@ -111,7 +111,7 @@ Das Symbol der Serie entwickelt sich in fünf Stufen und ist dezent animiert (au
 - **Monatsrückblick:** die letzten Zyklen mit Verbrauch, Spitzentag und Schnitt pro aktivem Tag
 - **Verbrauch** wie `/usage` in Claude Code: welche Chat-Sessions und Modelle heute, in 7 Tagen oder im Monat wie viel gekostet haben
 
-So entstehen die Zahlen im Verbrauchsbericht: Steigt dein Verbrauch zwischen zwei Abrufen, wird der Anstieg auf die Copilot-Chat-Anfragen verteilt, die in diesem Zeitraum fertig wurden (aus dem lokalen Chat-Speicher von VS Code). Bei Credits nach Größe der Anfrage, bei Premium-Anfragen nach dem Modell-Multiplikator. Was keiner Chat-Anfrage zugeordnet werden kann, steht unter *Außerhalb des Chats*. Die Summe ist exakt, die Verteilung geschätzt.
+So entstehen die Zahlen im Verbrauchsbericht: Steigt dein Verbrauch zwischen zwei Abrufen, wird der Anstieg auf die Copilot-Chat-Anfragen verteilt, die in diesem Zeitraum fertig wurden (aus dem lokalen Chat-Speicher von VS Code). Bei AI-Credits nach Größe der Anfrage (Prompt, Antwort, Tool-Ausgaben), bei älteren Plänen mit Premium-Anfragen nach dem Modell-Multiplikator. Was keiner Chat-Anfrage zugeordnet werden kann, steht unter *Außerhalb des Chats*. Die Summe ist exakt, die Verteilung geschätzt.
 
 **Offizielle Zahlen pro Modell (optional):** Mit einem *fine-grained* GitHub-Token mit der Account-Berechtigung **Plan (read)** zeigt die Ansicht *Monat* die Zahlen der GitHub-Abrechnung. Einrichten über die Einstellungen im Dashboard oder **Copilot Contingent: Verbrauch pro Modell einrichten**. Der Token liegt im SecretStorage von VS Code.
 
@@ -161,7 +161,7 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 | `contingentWatcher.auth.provider` | `auto` | Anmeldung: `auto`, `github` oder `github-enterprise`. `auto` folgt Copilot und `github-enterprise.uri`. |
 | `contingentWatcher.auth.apiUrl` | leer | Optionale API-Basis-URL, z. B. `https://api.firma.ghe.com`. Leer = automatisch. |
 | `contingentWatcher.refreshIntervalMinutes` | `10` | Aktualisierungsintervall in Minuten (2 bis 120). Zusätzlich beim Zurückkehren ins Fenster. |
-| `contingentWatcher.unit` | `auto` | Angezeigtes Kontingent: `auto` (Credits, wenn vorhanden), `credits` oder `requests`. |
+| `contingentWatcher.unit` | `auto` | Angezeigtes Kontingent: `auto` (AI-Credits, wenn GitHub sie meldet), `credits` oder `requests` (ältere Pläne). |
 | `contingentWatcher.statusBar.display` | `remaining` | Anzeige: `remaining`, `used`, `percent` oder `dailyBudget`. |
 | `contingentWatcher.statusBar.icon` | `gauge` | Icon- und Widget-Stil: `gauge`, `battery`, `ring`, `bars` oder `none`. |
 | `contingentWatcher.statusBar.color` | `auto` | Farbe des Eintrags: `auto`, eine Vorlage oder `#hex`. |
@@ -223,9 +223,9 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 </details>
 
 <details>
-<summary><strong>Warum sehe ich Credits statt Anfragen (oder umgekehrt)?</strong></summary>
+<summary><strong>AI-Credits oder Premium-Anfragen – was wird angezeigt?</strong></summary>
 
-Seit 2026 rechnen viele Pläne Copilot nutzungsbasiert in **AI Credits** ab (`token_based_billing`). Meldet GitHub Credits, zeigt die Erweiterung überall Credits und rechnet den Verbrauch exakt aus den gemeldeten Werten. Mit `contingentWatcher.unit` wählst du fest `credits` oder `requests`.
+Seit 2026 rechnet Copilot nutzungsbasiert in **AI-Credits** ab (`token_based_billing`). Meldet GitHub Credits, zeigt die Erweiterung überall Credits und rechnet den Verbrauch exakt aus den gemeldeten Werten. Nur ältere Pläne ohne Credits zeigen Premium-Anfragen. Mit `contingentWatcher.unit` legst du die Einheit fest (`credits` oder `requests`).
 
 </details>
 
