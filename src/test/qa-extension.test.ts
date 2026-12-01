@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { BODIES, createFakeVscode, FakeEnv, fakeContext, fakeWebviewView, json, loadExtension, ROOT, stubFetch } from './qa-vscode-mock';
+import { BODIES, createFakeVscode, FakeEnv, fakeChatModel, fakeContext, fakeWebviewView, json, loadExtension, ROOT, stubFetch } from './qa-vscode-mock';
 
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 /** Thursday 26 Nov 2026, 12:00 UTC. */
@@ -54,6 +54,8 @@ async function boot(
     secrets?: Record<string, string>;
     extensions?: Record<string, any>;
     activeEditor?: any;
+    /** Copilot chat model families vscode.lm offers (fake models answering "ok"). */
+    models?: string[];
     /** Don't wait for the first refresh (e.g. a fetch that never answers). */
     noWait?: boolean;
   } = {},
@@ -75,6 +77,7 @@ async function boot(
     env.extensions.set(k, v);
   }
   env.vscode.window.activeTextEditor = o.activeEditor;
+  env.lmModels = (o.models ?? []).map((f) => fakeChatModel(env, f));
   for (const [k, v] of Object.entries(o.secrets ?? {})) {
     env.secrets.set(k, v);
   }
