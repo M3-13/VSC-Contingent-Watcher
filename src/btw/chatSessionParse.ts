@@ -12,6 +12,10 @@
  *   `{ kind: 1, k: path, v }` (set), `{ kind: 2, k: path, v: items, i? }` (push /
  *   splice), `{ kind: 3, k: path }` (delete). Lines that are a whole session or a
  *   single request object are accepted too.
+ * - Copilot harness event log (`~/.copilot/session-state/<id>/events.jsonl`):
+ *   one event per line, `{ type: 'user.message' | 'assistant.message' |
+ *   'session.start' | 'session.model_change' | …, data, timestamp }`. Converted
+ *   to the JSON shape above (see fromCopilotEvents).
  *
  * Besides the conversation it extracts what the agent did (tool calls, terminal
  * commands, edited files), the session's title and its model.
@@ -85,6 +89,8 @@ export interface ChatSessionInfo {
   title?: string;
   /** Files the agent edited or created, most recent first (URI strings or paths, unique). */
   touchedFiles: string[];
+  /** Working directory of a Copilot harness session (to skip sessions of other folders). */
+  cwd?: string;
 }
 
 /** Parses the text of a session file (JSON or JSONL) into recent turns. */
@@ -105,6 +111,7 @@ export function parseChatSessionInfo(text: string, opts: ParseOptions = {}): Cha
       modelId: extractSessionModel(session),
       title: sessionTitle(session, turns),
       touchedFiles: touchedFiles(session, opts),
+      cwd: str(session.cwd),
     };
     return info.snapshot || info.modelId ? info : undefined;
   } catch {
@@ -185,6 +192,10 @@ export function parseSessionObject(text: string): Obj | undefined {
     if (isObj(whole) && Array.isArray(whole.requests)) {
       return whole;
     }
+    const fromEvents = fromCopilotEvents([whole]);
+    if (fromEvents) {
+      return fromEvents;
+    }
     // A one-line JSONL log parses as a single JSON value too.
     const fromLog = applyLog([whole]);
     return fromLog;
@@ -201,7 +212,89 @@ export function parseSessionObject(text: string): Obj | undefined {
       // Garbage or a partially written last line: skip.
     }
   }
-  return applyLog(lines);
+  return fromCopilotEvents(lines) ?? applyLog(lines);
+}
+
+// ------------------------------------------------------------------ Copilot harness event log
+
+function isCopilotEvent(v: unknown): v is Obj {
+  return isObj(v) && typeof v.type === 'string' && /^(?:session|user|assistant|tool)\./.test(v.type) && 'data' in v;
+}
+
+/**
+ * Converts a Copilot harness (Copilot SDK / Agent Host) event log into the
+ * `{ requests: [...] }` shape: one request per `user.message`, the following
+ * main-agent `assistant.message` contents as its response and the model from
+ * `session.start` / `session.resume` / `session.model_change`. Events of
+ * sub-agents (`agentId`) are ignored. Undefined if there is no such event.
+ */
+export function fromCopilotEvents(entries: readonly unknown[]): Obj | undefined {
+  if (!entries.some(isCopilotEvent)) {
+    return undefined;
+  }
+  let model: string | undefined;
+  let title: string | undefined;
+  let cwd: string | undefined;
+  const requests: Obj[] = [];
+  let current: { r: Obj; texts: string[] } | undefined;
+  const flush = () => {
+    if (current) {
+      current.r.response = current.texts.join('\n\n');
+      current = undefined;
+    }
+  };
+  for (const e of entries) {
+    if (!isCopilotEvent(e) || (e.agentId !== undefined && e.agentId !== null) || e.ephemeral === true) {
+      continue;
+    }
+    const data = isObj(e.data) ? e.data : {};
+    switch (e.type) {
+      case 'session.start':
+      case 'session.resume':
+        model = str(data.selectedModel) ?? model;
+        cwd = (isObj(data.context) ? str(data.context.cwd) : undefined) ?? cwd;
+        break;
+      case 'session.model_change':
+        model = str(data.newModel) ?? model;
+        break;
+      case 'session.title_changed':
+        title = str(data.title) ?? title;
+        break;
+      case 'user.message': {
+        const text = str(data.content);
+        if (!text) {
+          break;
+        }
+        flush();
+        const r: Obj = { requestId: str(data.messageId) ?? str(e.id), message: { text }, timestamp: timeOf(e.timestamp) };
+        if (model) {
+          r.modelId = model;
+        }
+        requests.push(r);
+        current = { r, texts: [] };
+        break;
+      }
+      case 'assistant.message': {
+        const text = str(data.content);
+        if (current && text) {
+          current.texts.push(text);
+        }
+        break;
+      }
+    }
+  }
+  flush();
+  const out: Obj = { requests, harness: 'copilot' };
+  if (model) {
+    out.selectedModel = model;
+  }
+  if (title) {
+    out.customTitle = title;
+  }
+  if (cwd) {
+    out.cwd = cwd;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ JSONL mutation log

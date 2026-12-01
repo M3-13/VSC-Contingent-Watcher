@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+**btw**
+- `/btw` im Chat funktioniert im Copilot-Harness (Standard in aktuellem VS Code): als Skill statt Prompt-Datei, die laut VS Code nur noch im veralteten Local-Harness läuft
+- btw erkennt `/btw` auch in Copilot-Harness-Sessions (`~/.copilot/session-state`) und öffnet das btw-Fenster selbst, auch wenn das Modell das Tool nicht aufruft; Kontext und Chat-Modell kommen ebenfalls von dort
+- Klare Bestätigungsfrage für das btw-Tool („Immer erlauben“ genügt einmal)
+
 ## 0.4.0
 
 **Zuverlässigkeit**

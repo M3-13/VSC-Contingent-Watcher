@@ -388,5 +388,7 @@
   "{0} work days left": "noch {0} Arbeitstage",
   "Usage report": "Verbrauchsbericht",
   "Usage per chat session and model, stored locally without prompts": "Verbrauch pro Chat-Session und Modell, lokal gespeichert, ohne Prompts",
-  "Not available for company-managed Copilot seats: your organization is billed, so per-model data is only visible to its admins.": "Für Copilot-Lizenzen der Firma nicht verfügbar: Abgerechnet wird über deine Organisation, daher sehen die Daten pro Modell nur deren Admins."
+  "Not available for company-managed Copilot seats: your organization is billed, so per-model data is only visible to its admins.": "Für Copilot-Lizenzen der Firma nicht verfügbar: Abgerechnet wird über deine Organisation, daher sehen die Daten pro Modell nur deren Admins.",
+  "Answer side question in the btw window?": "Nebenfrage im btw-Fenster beantworten?",
+  "Shows \"{0}\" with its answer in the btw window. Nothing in your workspace is changed.": "Zeigt „{0}“ mit Antwort im btw-Fenster. An deinem Workspace wird nichts geändert."
 }
