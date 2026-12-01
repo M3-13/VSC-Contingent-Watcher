@@ -579,11 +579,13 @@
           "type": "string",
           "enum": [
             "side",
-            "window"
+            "window",
+            "inline"
           ],
           "enumDescriptions": [
             "%cfg.btwOpenIn.side%",
-            "%cfg.btwOpenIn.window%"
+            "%cfg.btwOpenIn.window%",
+            "%cfg.btwOpenIn.inline%"
           ],
           "default": "side",
           "markdownDescription": "%cfg.btwOpenIn%"
