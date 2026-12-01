@@ -395,6 +395,11 @@ test('webview: btw settings group: model mode, model checklist only in auto, ope
     ['Claude Sonnet 4.5', false, false, false],
     ['GPT-4.1', false, true, false],
   ]);
+  if (process.env.BTW_SHOT) {
+    await v.p.addStyleTag({ content: DARK });
+    await v.p.evaluate(() => document.body.classList.add('vscode-dark'));
+    await v.p.locator('.card.group', { hasText: 'Cheap models' }).screenshot({ path: process.env.BTW_SHOT });
+  }
   // Check an available model → appended by family; uncheck an entry → removed.
   await v.p.click('[data-k="pm-gpt-4.1"]');
   assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-5-mini', 'claude-haiku', 'gemini-flash', 'gpt-4.1'] }]);

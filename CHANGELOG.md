@@ -20,9 +20,9 @@
 - Verbrauchsbericht wie `/usage`: Top-Sessions und Verbrauch pro Modell für Heute, 7 Tage oder Monat
 
 **btw**
-- Modus „Auto“ (günstigstes verfügbares Modell, nie Premium) neben „wie im Chat“
-- btw-Fenster neben dem Editor oder als eigenes Fenster
-- `/btw` im Chat leitet die Frage ins btw-Fenster, der Agent arbeitet danach weiter
+- Modus „Auto“ (günstigstes verfügbares Modell, nie Premium) neben „wie im Chat“; gilt an jedem Einstiegspunkt, die Modelle dafür werden aus den verfügbaren Copilot-Modellen ausgewählt
+- btw-Fenster neben dem Editor, als eigenes Fenster oder als Inline-Popup im Editor (Strg+Alt+Umschalt+I)
+- `/btw` im Chat öffnet zuverlässig das btw-Fenster (auch ohne Tool-Aufruf des Modells, über den lokalen Chat-Verlauf), der Agent arbeitet danach weiter
 
 ## 0.3.0
 
