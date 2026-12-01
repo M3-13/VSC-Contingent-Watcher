@@ -25,6 +25,7 @@ import { expectedSurplus } from './core/surplus';
 import { BtwWindow, openBtwWindow } from './btw/btwWindow';
 import { btwModeOf, cheapModelsOf, cleanModelList, openInOf } from './btw/settings';
 import { migrateBtwSettings } from './btw/migrate';
+import { registerBtwTool } from './btw/tool';
 import { UsageReport } from './usageReport';
 import { usageDelta } from './core/usage';
 
@@ -570,9 +571,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(DashboardViewProvider.viewId, ctl.dashboard, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    // btw: a side question about the current chat session in its own small window
-    // (the /btw prompt file, prompts/btw.prompt.md, is the in-chat alternative).
+    // btw: a side question about the current chat session, answered in our own small
+    // window. From the chat, /btw (prompts/btw.prompt.md) calls the #btw tool, which
+    // routes the question into the same window.
     btwWindow,
+    registerBtwTool(btwWindow, log),
     vscode.commands.registerCommand('contingentWatcher.btw', () => openBtwWindow(btwWindow)),
     vscode.commands.registerCommand('contingentWatcher.configureBillingToken', () => ctl.onDashboardCommand('configureBillingToken')),
     vscode.commands.registerCommand('contingentWatcher.showLog', () => log.show()),

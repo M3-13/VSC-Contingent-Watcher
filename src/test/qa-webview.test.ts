@@ -315,6 +315,41 @@ const DARK = `html{--vscode-font-family:Inter,system-ui,sans-serif;--vscode-font
 --vscode-toolbar-hoverBackground:#5a5d5e50}body{background:#181818}`;
 
 /** Regenerates media/dashboard/preview-*.png (run with QA_SCREENSHOTS=1; dark, 320 px, 2x). */
+test('webview: btw settings group: model mode, cheap-model chips only in auto, open in, ask', { skip }, async (t) => {
+  const model = await makeModel(t, 'UTC', 'en', BODIES.requests(120));
+  assert.equal(model.settings.btwModel, 'chat');
+  const v = await render(model);
+  t.after(() => v.close());
+  await v.posted();
+  await v.p.click('[data-k="tab-settings"]');
+  assert.equal(await v.p.$$eval('[data-k="model-add"]', (e: any[]) => e.length), 0, 'no chips in "same as chat"');
+  await v.p.click('[data-k="seg-btwModel-auto"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwModel', value: 'auto' }]);
+  await v.p.click('[data-k="seg-btwOpenIn-window"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwOpenIn', value: 'window' }]);
+  await v.p.click('[data-k="set-btw"]');
+  assert.deepEqual(await v.posted(), [{ type: 'command', command: 'btw' }]);
+
+  // Auto mode: chips for the cheap list; add and remove post the new list.
+  const auto = { ...model, settings: { ...model.settings, btwModel: 'auto', btwCheapModels: ['gpt-5-mini', 'gpt-4.1'] } };
+  await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), auto);
+  await v.p.waitForTimeout(30);
+  assert.deepEqual(await v.p.$$eval('.tchip-text', (e: any[]) => e.map((x) => x.textContent.trim())), ['gpt-5-mini', 'gpt-4.1']);
+  await v.p.click('[data-k="pm-gpt-4.1"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-5-mini'] }]);
+  await v.p.click('[data-k="model-add"]');
+  await v.p.fill('#model-new', 'claude-haiku');
+  await v.p.press('#model-new', 'Enter');
+  // The removal above is applied right away, so the list is now gpt-5-mini + the new one.
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-5-mini', 'claude-haiku'] }]);
+  if (process.env.BTW_SHOT) {
+    await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), auto);
+    await v.p.waitForTimeout(50);
+    await v.p.locator('.card.group', { hasText: 'Cheap models' }).screenshot({ path: process.env.BTW_SHOT });
+  }
+  assert.deepEqual(v.errors, []);
+});
+
 test('preview screenshots', { skip: pw && process.env.QA_SCREENSHOTS ? false : 'set QA_SCREENSHOTS=1' }, async (t) => {
   const shoot = async (model: any, tab: string, file: string) => {
     const b = await getBrowser();

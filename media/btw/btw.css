@@ -249,6 +249,12 @@ button { font: inherit; color: inherit; }
 .tool:hover { background: var(--hover); color: var(--fg); }
 .tool .i { width: 13px; height: 13px; }
 .tool.done { color: var(--vscode-charts-green, var(--fg)); }
+.tool.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border-color: var(--vscode-button-border, transparent);
+}
+.tool.primary:hover { background: var(--vscode-button-hoverBackground); color: var(--vscode-button-foreground); }
 
 .thinking {
   display: flex;

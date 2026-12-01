@@ -364,13 +364,17 @@
       parts.push(t('context', c.context));
     }
     if (c.model) {
-      parts.push(esc(c.model));
+      parts.push(esc(c.model) + (c.free ? ` <span class="sep" aria-hidden="true">·</span> ${t('free')}` : ''));
     }
+    const fix =
+      c.fix === 'openSettings' && !busy()
+        ? `<button type="button" class="tool primary" data-act="openSettings">${icon.gear}<span>${t('openSettings')}</span></button>`
+        : '';
     const copy =
       c.answer && !busy()
         ? `<button type="button" class="tool" data-act="copy" title="${t('copyAnswer')}" aria-label="${t('copyAnswer')}">${icon.copy}<span>${t('copy')}</span></button>`
         : '';
-    return `<p class="meta">${parts.join(' <span class="sep" aria-hidden="true">·</span> ')}</p>${copy}`;
+    return `<p class="meta">${parts.join(' <span class="sep" aria-hidden="true">·</span> ')}</p>${fix}${copy}`;
   }
 
   function renderBody() {
@@ -404,7 +408,7 @@
     const foot = document.getElementById('foot');
     if (foot) {
       foot.innerHTML = footHtml();
-      foot.hidden = !(card.context || card.model || card.answer);
+      foot.hidden = !(card.context || card.model || card.answer || card.fix);
     }
     el?.classList.toggle('busy', busy());
     updateSend();
@@ -438,6 +442,9 @@
       case 'copy':
         vscode.postMessage({ type: 'copy', text: card.answer });
         flashCopied(btn);
+        return;
+      case 'openSettings':
+        vscode.postMessage({ type: 'openSettings' });
         return;
     }
   }

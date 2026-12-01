@@ -414,6 +414,61 @@ test('commands: every manifest command is registered and runs; no askSparsam', a
   assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
 });
 
+test('btw tool (#btw): /btw from the chat is answered in the btw window, focus stays in the chat', async (t) => {
+  const b = await boot(t);
+  const decl = PKG.contributes.languageModelTools.find((x: any) => x.name === 'contingent_btw');
+  assert.ok(decl, 'tool declared');
+  assert.equal(decl.toolReferenceName, 'btw');
+  assert.deepEqual(decl.inputSchema.required, ['question']);
+  const tool = b.env.tools.get('contingent_btw');
+  assert.ok(tool, 'tool registered');
+  const prep = await tool.prepareInvocation({ input: { question: 'x' } }, {});
+  assert.match(String(prep.invocationMessage), /btw/);
+  assert.equal(prep.confirmationMessages, undefined, 'no confirmation');
+  // Empty question: nothing opens, the agent is told to continue.
+  const empty = await tool.invoke({ input: { question: '  ' } }, {});
+  assert.match(empty.content[0].value, /Continue your previous task/);
+  assert.equal(b.env.webviewPanels.length, 0);
+  // A question opens the window without stealing focus and starts answering there.
+  const res = await tool.invoke({ input: { question: '/btw why is the build red?' } }, {});
+  assert.match(res.content[0].value, /btw window/);
+  assert.match(res.content[0].value, /Continue your previous task/);
+  const panel = b.env.webviewPanels[0];
+  assert.equal(panel.viewType, 'contingentWatcher.btw');
+  assert.equal(panel.showOptions.preserveFocus, true);
+  panel.webview.send({ type: 'ready' });
+  for (let i = 0; i < 30; i++) {
+    await tick();
+  }
+  const init = panel.webview.posted.find((m: any) => m.type === 'init');
+  const cards = [init?.card, ...panel.webview.posted.filter((m: any) => m.type === 'card').map((m: any) => m.card)].filter(Boolean);
+  assert.equal(cards.at(-1).question, 'why is the build red?');
+  assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
+});
+
+test('btw settings: old chat.preferredModels moves to btw.cheapModels; "included" becomes "auto"', async (t) => {
+  const b = await boot(t, {
+    config: { 'contingentWatcher.chat.preferredModels': ['gpt-4.1', 'claude-haiku'], 'contingentWatcher.btw.model': 'included' },
+  });
+  for (let i = 0; i < 10; i++) {
+    await tick();
+  }
+  const writes = b.env.configWrites.map((w) => [w.key, w.value]);
+  assert.deepEqual(
+    writes.filter(([k]) => /btw\.|preferredModels/.test(k)),
+    [
+      ['contingentWatcher.btw.cheapModels', ['gpt-4.1', 'claude-haiku']],
+      ['contingentWatcher.chat.preferredModels', undefined],
+      ['contingentWatcher.btw.model', 'auto'],
+    ],
+  );
+  const s = b.dashboard().model().settings;
+  assert.equal(s.btwModel, 'auto');
+  assert.deepEqual(s.btwCheapModels, ['gpt-4.1', 'claude-haiku']);
+  assert.equal(s.btwOpenIn, 'side');
+  assert.equal(s.btwIncludeChat, true);
+});
+
 test('btw window: init, ask (answered or explained, never stuck), copy, close returns to the chat', async (t) => {
   const b = await boot(t);
   await b.env.commands.get('contingentWatcher.btw')!();
@@ -739,6 +794,12 @@ test('dashboard: every setSetting key writes the right configuration key and val
     ['apiUrl', '  https://api.example.com  ', 'contingentWatcher.auth.apiUrl', 'https://api.example.com'],
     ['unit', 'credits', 'contingentWatcher.unit', 'credits'],
     ['unit', 'bogus', 'contingentWatcher.unit', 'auto'],
+    ['btwModel', 'auto', 'contingentWatcher.btw.model', 'auto'],
+    ['btwModel', 'premium', 'contingentWatcher.btw.model', 'chat'],
+    ['btwCheapModels', [' gpt-4.1 ', 'gpt-4.1', '', 'gpt-5-mini'], 'contingentWatcher.btw.cheapModels', ['gpt-4.1', 'gpt-5-mini']],
+    ['btwOpenIn', 'window', 'contingentWatcher.btw.openIn', 'window'],
+    ['btwOpenIn', 'tab', 'contingentWatcher.btw.openIn', 'side'],
+    ['btwIncludeChat', false, 'contingentWatcher.btw.includeChat', false],
     ['copilotCompletions', false, 'github.copilot.enable', { '*': false }],
     ['copilotNextEdit', false, 'github.copilot.nextEditSuggestions.enabled', false],
   ];

@@ -197,6 +197,8 @@ export interface FakeEnv {
   extensions: Map<string, any>;
   secrets: Map<string, string>;
   chatParticipants: Map<string, any>;
+  /** Language model tools registered with vscode.lm.registerTool. */
+  tools: Map<string, any>;
   fireConfigChange(keys: string[]): void;
   windowState: { focused: boolean };
 }
@@ -235,6 +237,7 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
     extensions: new Map(),
     secrets: new Map(),
     chatParticipants: new Map(),
+    tools: new Map(),
     windowState: { focused: true },
     fireConfigChange(keys: string[]) {
       configChange.fire({ affectsConfiguration: (s: string) => keys.some((k) => k === s || k.startsWith(`${s}.`) || s.startsWith(`${k}.`)) });
@@ -318,6 +321,13 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
     Location,
     LanguageModelError,
     LanguageModelChatMessage: { User: (c: string) => ({ role: 1, content: c }), Assistant: (c: string) => ({ role: 2, content: c }) },
+    LanguageModelTextPart: class {
+      constructor(public value: string) {}
+    },
+    LanguageModelToolResult: class {
+      constructor(public content: any[]) {}
+    },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Active: -1, Beside: -2, One: 1 },
@@ -461,7 +471,13 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
         return p;
       },
     },
-    lm: { selectChatModels: async () => [] },
+    lm: {
+      selectChatModels: async () => [],
+      registerTool: (name: string, tool: any) => {
+        env.tools.set(name, tool);
+        return new Disposable(() => env.tools.delete(name));
+      },
+    },
   };
   env.vscode = vscode;
   return env;
