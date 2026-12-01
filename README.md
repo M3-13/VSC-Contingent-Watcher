@@ -131,7 +131,7 @@ Der Tab *Tipps* zeigt nur die Tipps, die gerade zu deiner Lage passen: je nach S
 Eine Frage, eine Antwort, sofort, auch während der Agent arbeitet. Wie `/btw` in Claude Code.
 
 - **Öffnen:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` oder **Copilot Contingent: Nebenfrage stellen (btw)**. Das Fenster öffnet sich neben dem Editor, als eigenes Fenster oder als Inline-Popup im Editor (`Strg+Alt+Umschalt+I`).
-- **Aus dem Chat:** `/btw deine Frage` leitet die Frage ins btw-Fenster. Der Agent beantwortet sie nicht selbst und arbeitet danach weiter.
+- **Aus dem Chat:** `/btw deine Frage` leitet die Frage ins btw-Fenster, im Copilot- und im Local-Harness. Der Agent beantwortet sie nicht selbst und arbeitet danach weiter. Bei der ersten Nachfrage von VS Code **Immer erlauben** wählen.
 - **Kontext:** die laufende Chat-Sitzung (letzte Runden inklusive der Agent-Aktionen), nicht committete Git-Änderungen, zuletzt bearbeitete Dateien und dein Editor.
 - **Modell:** *wie im Chat* oder *Auto* (das günstigste verfügbare aus deiner Liste, nie ein Premium-Modell).
 - In deinem Chat landet nichts, es entsteht keine neue Sitzung. `Esc` bringt dich zurück.

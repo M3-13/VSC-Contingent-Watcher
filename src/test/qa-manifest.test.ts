@@ -62,14 +62,14 @@ test('manifest: commands in package.json and registerCommand() match; executed o
   assert.ok(!/askSparsam/i.test(ALL_SRC + JSON.stringify(PKG)), 'askSparsam removed');
 });
 
-test('manifest: views, /btw prompt file and walkthrough media exist', () => {
+test('manifest: views, /btw skill and walkthrough media exist', () => {
   assert.ok(ALL_SRC.includes("viewId = 'contingentWatcher.dashboard'"));
   assert.ok(PKG.contributes.views.contingentWatcher.some((v: { id: string }) => v.id === 'contingentWatcher.dashboard'));
   assert.equal(PKG.contributes.chatParticipants, undefined, 'no chat participant');
-  for (const f of PKG.contributes.chatPromptFiles) {
+  for (const f of PKG.contributes.chatSkills) {
     assert.ok(fs.existsSync(path.join(ROOT, f.path)), f.path);
   }
-  // chatPromptFiles needs VS Code 1.110+ (also for sending while the agent works).
+  // chatSkills needs VS Code 1.110+ (also for sending while the agent works).
   assert.match(PKG.engines.vscode, /^\^1\.(1[1-9]\d|[2-9]\d\d)\./);
   for (const step of PKG.contributes.walkthroughs[0].steps) {
     assert.ok(fs.existsSync(path.join(ROOT, step.media.markdown)), step.media.markdown);

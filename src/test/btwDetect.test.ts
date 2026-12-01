@@ -103,3 +103,33 @@ test('inline popup needs a normal text editor, else the window', () => {
   assert.equal(inlineTarget({ scheme: 'vscode-chat-code-block' }), 'window');
   assert.equal(inlineTarget(undefined), 'window');
 });
+
+test('Copilot harness event log (events.jsonl): /btw requests, turns, model, folder', () => {
+  const t = (s: number) => new Date(START + s * 1000).toISOString();
+  const ev = (type: string, data: object, s: number, extra: object = {}) =>
+    JSON.stringify({ type, data, id: `e${s}`, parentId: null, timestamp: t(s), ...extra });
+  const log = [
+    ev('session.start', { sessionId: 'abc', selectedModel: 'claude-sonnet-4.5', context: { cwd: '/work/app' }, copilotVersion: '1', producer: 'copilot-agent' }, 0),
+    ev('user.message', { content: 'Refactor the parser', messageId: 'm1' }, 1),
+    ev('assistant.turn_start', {}, 2),
+    ev('assistant.message', { content: 'Working on it.', messageId: 'a1' }, 3),
+    ev('user.message', { content: 'sub-agent prompt' }, 4, { agentId: 'sub1' }),
+    ev('assistant.message', { content: 'sub-agent answer' }, 5, { agentId: 'sub1' }),
+    ev('tool.execution_start', { toolName: 'edit' }, 6),
+    ev('session.model_change', { newModel: 'gpt-5', previousModel: 'claude-sonnet-4.5' }, 7),
+    ev('user.message', { content: '/btw why is the build red?', messageId: 'm2', delivery: 'steering' }, 8),
+    '{"type":"assistant.mess', // partly written last line
+  ].join('\n');
+  const s = parseSessionObject(log)!;
+  assert.equal(s.harness, 'copilot');
+  assert.deepEqual(btwRequests(s), [{ key: 'm2', question: 'why is the build red?', timestamp: START + 8000 }]);
+  const info = parseChatSessionInfo(log, { skipBtw: true })!;
+  assert.equal(info.modelId, 'gpt-5', 'latest model change wins');
+  assert.equal(info.cwd, '/work/app');
+  assert.deepEqual(info.snapshot?.turns, [{ user: 'Refactor the parser', assistant: 'Working on it.' }], 'sub-agent events ignored');
+  // A tail starting mid-line still parses the complete lines.
+  const tail = log.slice(log.indexOf('ude-sonnet'));
+  assert.deepEqual(btwRequests(parseSessionObject(tail)!).map((r) => r.question), ['why is the build red?']);
+  // Not an event log: unchanged behaviour.
+  assert.equal(parseSessionObject('{"kind":0,"v":{"requests":[]}}')?.harness, undefined);
+});

@@ -18,7 +18,20 @@ export function registerBtwTool(btw: BtwService, log: vscode.LogOutputChannel): 
     return new vscode.Disposable(() => undefined);
   }
   const tool: vscode.LanguageModelTool<BtwToolInput> = {
-    prepareInvocation: () => ({ invocationMessage: vscode.l10n.t('btw: answering in the side window') }),
+    // VS Code always asks before an extension tool runs; say clearly what happens
+    // so "Always allow" is an easy choice.
+    prepareInvocation: (options) => {
+      const q = parseBtwToolInput(options.input) ?? '';
+      return {
+        invocationMessage: vscode.l10n.t('btw: answering in the side window'),
+        confirmationMessages: {
+          title: vscode.l10n.t('Answer side question in the btw window?'),
+          message: new vscode.MarkdownString(
+            vscode.l10n.t('Shows "{0}" with its answer in the btw window. Nothing in your workspace is changed.', q.length > 120 ? `${q.slice(0, 117)}…` : q),
+          ),
+        },
+      };
+    },
     invoke: async (options) => {
       const question = parseBtwToolInput(options.input);
       if (!question) {

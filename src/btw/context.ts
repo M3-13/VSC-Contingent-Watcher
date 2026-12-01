@@ -8,6 +8,8 @@
  * Never throws; missing parts are left out. Logs contain no content.
  */
 import * as vscode from 'vscode';
+import * as os from 'os';
+import * as path from 'path';
 import { ChatSessionInfo, isWorkingSession, parseChatSessionInfo } from './chatSessionParse';
 import { BtwContext, EditorDiagnostic, EditorSnapshot, FileContent, GitChange, GitContext, SessionContext } from './prompt';
 import { hunkStart } from './gitText';
@@ -178,6 +180,56 @@ export async function listSessionFiles(dir: vscode.Uri): Promise<SessionFile[]> 
 }
 
 /**
+ * Session directory of the Copilot harness (Copilot SDK / Agent Host, the
+ * default in current VS Code): `$COPILOT_HOME/session-state` or
+ * `~/.copilot/session-state`, one folder per session with an `events.jsonl`.
+ */
+export function copilotSessionRoot(): vscode.Uri {
+  const home = process.env.COPILOT_HOME?.trim() || path.join(os.homedir(), '.copilot');
+  return vscode.Uri.file(path.join(home, 'session-state'));
+}
+
+/** The newest Copilot harness session logs (`<root>/<session>/events.jsonl`), newest first. */
+export async function listCopilotSessionFiles(root: vscode.Uri = copilotSessionRoot(), max = 1000): Promise<SessionFile[]> {
+  let entries: [string, vscode.FileType][];
+  try {
+    entries = await vscode.workspace.fs.readDirectory(root);
+  } catch {
+    return [];
+  }
+  const dirs = entries.filter(([, t]) => t === vscode.FileType.Directory).map(([n]) => n).slice(-max);
+  const files = await Promise.all(
+    dirs.map(async (name): Promise<SessionFile | undefined> => {
+      const uri = vscode.Uri.joinPath(root, name, 'events.jsonl');
+      try {
+        const st = await vscode.workspace.fs.stat(uri);
+        return { uri, name: `${name}/events.jsonl`, mtime: st.mtime, size: st.size };
+      } catch {
+        return undefined;
+      }
+    }),
+  );
+  return files.filter((f): f is SessionFile => !!f).sort((a, b) => b.mtime - a.mtime);
+}
+
+/** True if `dir` is (inside) one of the open workspace folders, or no folder is open. */
+function inWorkspace(dir: string): boolean {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (!folders.length) {
+    return true;
+  }
+  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
+  const d = norm(dir);
+  return folders.some((f) => f.uri.scheme === 'file' && (d === norm(f.uri.fsPath) || d.startsWith(norm(f.uri.fsPath) + path.sep)));
+}
+
+/** All chat session files of this window: VS Code's own (Local harness) and the Copilot harness logs, newest first. */
+export async function listChatSessionFiles(ext: vscode.ExtensionContext): Promise<SessionFile[]> {
+  const lists = await Promise.all([...sessionDirs(ext).map((d) => listSessionFiles(d)), listCopilotSessionFiles()]);
+  return lists.flat().sort((a, b) => b.mtime - a.mtime);
+}
+
+/**
  * Finds the working session: the chat @btw was typed in, i.e. the most recently
  * modified session file with turns other than @btw side questions, and returns
  * its recent turns and model.
@@ -186,12 +238,13 @@ async function findWorkingSession(
   ext: vscode.ExtensionContext,
   log: (m: string) => void,
 ): Promise<{ file: SessionFile; info: ChatSessionInfo } | undefined> {
-  const files = (await Promise.all(sessionDirs(ext).map(listSessionFiles))).flat().sort((a, b) => b.mtime - a.mtime);
+  const files = await listChatSessionFiles(ext);
   if (files.length === 0) {
     log('btw: no local chat sessions found');
     return undefined;
   }
   const now = Date.now();
+  let other: { file: SessionFile; info: ChatSessionInfo } | undefined;
   for (const f of files.slice(0, SESSION_CANDIDATES)) {
     if (now - f.mtime > MAX_SESSION_AGE_MS) {
       log(`btw: chat session ${f.name} is older than 24 h, not used`);
@@ -208,6 +261,13 @@ async function findWorkingSession(
       continue;
     }
     const info = parseChatSessionInfo(text, SKIP);
+    if (info?.cwd && !inWorkspace(info.cwd)) {
+      // Another folder (or a worktree): only if nothing better turns up.
+      if (isWorkingSession(info)) {
+        other ??= { file: f, info };
+      }
+      continue;
+    }
     if (info && isWorkingSession(info)) {
       log(
         `btw: working chat session ${f.name}: ${info.snapshot?.turns.length} of ${info.snapshot?.totalTurns} turns, ` +
@@ -215,6 +275,10 @@ async function findWorkingSession(
       );
       return { file: f, info };
     }
+  }
+  if (other) {
+    log(`btw: working chat session ${other.file.name} (other folder)`);
+    return other;
   }
   log('btw: no working chat session found');
   return undefined;

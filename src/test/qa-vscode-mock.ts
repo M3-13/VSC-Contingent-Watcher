@@ -461,11 +461,13 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
         },
         readDirectory: async (u: any) => {
           const dir = u.path.replace(/\/+$/, '') + '/';
-          const names = [...env.files.keys()].filter((k) => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map((k) => k.slice(dir.length));
-          if (!names.length) {
+          const below = [...env.files.keys()].filter((k) => k.startsWith(dir)).map((k) => k.slice(dir.length));
+          const files = below.filter((n) => !n.includes('/'));
+          const dirs = [...new Set(below.filter((n) => n.includes('/')).map((n) => n.split('/')[0]))];
+          if (!files.length && !dirs.length) {
             throw new Error('ENOENT');
           }
-          return names.map((n) => [n, 1]);
+          return [...files.map((n) => [n, 1]), ...dirs.map((n) => [n, 2])];
         },
       },
       createFileSystemWatcher: (pattern: any) => {

@@ -500,6 +500,44 @@ test('btw: /btw typed in the chat is detected in the session file (JSON) and ans
   assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
 });
 
+test('btw: /btw in a Copilot harness session (events.jsonl) is detected and uses that chat model', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
+  const prev = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = home;
+  t.after(() => {
+    process.env.COPILOT_HOME = prev;
+    if (prev === undefined) {
+      delete process.env.COPILOT_HOME;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const b = await boot(t, { models: ['claude-sonnet-4.5', 'gpt-5-mini'] });
+  const file = path.join(home, 'session-state', 's-1', 'events.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const ev = (type: string, data: object) => JSON.stringify({ type, data, id: Math.random().toString(36), parentId: null, timestamp: new Date().toISOString() });
+  let text = [ev('session.start', { sessionId: 's-1', selectedModel: 'claude-sonnet-4.5' }), ev('user.message', { content: 'Refactor the parser' }), ev('assistant.message', { content: 'On it.' })].join('\n') + '\n';
+  const write = () => {
+    fs.writeFileSync(file, text);
+    b.env.files.set(file, { data: text, mtime: Date.now() });
+    for (const w of b.env.fsWatchers) {
+      w.change.fire(b.env.vscode.Uri.file(file));
+    }
+  };
+  write();
+  await sleep(400);
+  assert.equal(b.env.webviewPanels.length, 0, 'no /btw yet');
+  assert.ok(b.env.fsWatchers.some((w) => String(w.pattern?.pattern) === '*/events.jsonl'), 'Copilot sessions watched');
+  text += ev('user.message', { content: '/btw what does the parser do?', delivery: 'steering' }) + '\n';
+  write();
+  await waitFor(() => b.env.webviewPanels.length > 0);
+  const panel = b.env.webviewPanels[0];
+  panel.webview.send({ type: 'ready' });
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).question, 'what does the parser do?');
+  assert.ok(b.env.logs.some((l) => /detected \/btw in session s-1\/events\.jsonl/.test(l)));
+  assert.ok(b.env.logs.some((l) => /model claude-sonnet-4\.5/.test(l)), 'chat model read from the Copilot session');
+});
+
 test('btw: /btw as prompt-file reference in a new JSONL session is detected', async (t) => {
   const b = await boot(t, { models: ['gpt-5-mini'] });
   const req = {
@@ -617,7 +655,9 @@ test('btw tool (#btw): /btw from the chat is answered in the btw window, focus s
   assert.ok(tool, 'tool registered');
   const prep = await tool.prepareInvocation({ input: { question: 'x' } }, {});
   assert.match(String(prep.invocationMessage), /btw/);
-  assert.equal(prep.confirmationMessages, undefined, 'no confirmation');
+  // VS Code always confirms extension tools: the message says what happens.
+  assert.equal(prep.confirmationMessages.title, 'Answer side question in the btw window?');
+  assert.match(prep.confirmationMessages.message.value, /"x".*btw window/);
   // Empty question: nothing opens, the agent is told to continue.
   const empty = await tool.invoke({ input: { question: '  ' } }, {});
   assert.match(empty.content[0].value, /Continue your previous task/);
@@ -693,17 +733,19 @@ test('btw window: init, ask (answered or explained, never stuck), copy, close re
   assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
 });
 
-test('btw: /btw prompt file is contributed and shipped', () => {
-  const files = PKG.contributes.chatPromptFiles;
-  assert.deepEqual(files, [{ path: './prompts/btw.prompt.md' }]);
-  const text = fs.readFileSync(path.join(ROOT, 'prompts', 'btw.prompt.md'), 'utf8');
+test('btw: /btw skill is contributed and shipped (Copilot and Local harness)', () => {
+  assert.equal(PKG.contributes.chatPromptFiles, undefined, 'prompt files only run in the deprecated Local harness');
+  assert.deepEqual(PKG.contributes.chatSkills, [{ path: './skills/btw/SKILL.md' }]);
+  const text = fs.readFileSync(path.join(ROOT, 'skills', 'btw', 'SKILL.md'), 'utf8');
   const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
-  assert.match(front, /^name: btw$/m);
-  assert.match(front, /^description: .+/m);
-  assert.doesNotMatch(front, /^(mode|agent|tools|model):/m, 'runs in the current session, mode and model');
+  assert.match(front, /^name: btw$/m, 'name matches the folder');
+  assert.match(front, /^description: .{20,1024}$/m);
+  assert.match(front, /^disable-model-invocation: true$/m, 'only on /btw');
+  assert.doesNotMatch(front, /^(context|model|tools):/m, 'runs inline in the current session');
+  assert.match(text, /contingent_btw/);
   assert.match(text, /continue/i);
   const ignore = fs.readFileSync(path.join(ROOT, '.vscodeignore'), 'utf8').split('\n');
-  assert.ok(!ignore.some((l) => /^prompts|^\*\*\/\*\.md$/.test(l.trim())), 'prompts/ is packaged');
+  assert.ok(!ignore.some((l) => /^skills|^\*\*\/\*\.md$/.test(l.trim())), 'skills/ is packaged');
   assert.equal(PKG.contributes.chatParticipants, undefined);
 });
 

@@ -599,7 +599,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     // btw: a side question about the current chat session, answered in our own window
     // or an inline popup. /btw typed in the chat reaches it two ways: the #btw tool
-    // (prompts/btw.prompt.md) and the session watcher (works in every chat mode).
+    // (skills/btw/SKILL.md) and the session watcher (Local and Copilot harness sessions).
     btw,
     registerBtwTool(btw, log),
     vscode.commands.registerCommand('contingentWatcher.btw', () => btw.openShortcut()),
