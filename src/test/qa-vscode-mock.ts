@@ -199,6 +199,16 @@ export interface FakeEnv {
   chatParticipants: Map<string, any>;
   /** Language model tools registered with vscode.lm.registerTool. */
   tools: Map<string, any>;
+  /** Virtual files for vscode.workspace.fs: path → content and mtime. */
+  files: Map<string, { data: string; mtime: number }>;
+  /** File system watchers created by the extension. */
+  fsWatchers: { pattern: any; change: EventEmitter<any>; create: EventEmitter<any> }[];
+  /** Comment threads created by the extension. */
+  commentThreads: any[];
+  /** Chat models returned by vscode.lm.selectChatModels; requests record the model id used. */
+  lmModels: any[];
+  lmRequests: { model: string; messages: any[] }[];
+  lmModelsChanged: EventEmitter<void>;
   fireConfigChange(keys: string[]): void;
   windowState: { focused: boolean };
 }
@@ -238,6 +248,12 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
     secrets: new Map(),
     chatParticipants: new Map(),
     tools: new Map(),
+    files: new Map(),
+    fsWatchers: [],
+    commentThreads: [],
+    lmModels: [],
+    lmRequests: [],
+    lmModelsChanged: new EventEmitter<void>(),
     windowState: { focused: true },
     fireConfigChange(keys: string[]) {
       configChange.fire({ affectsConfiguration: (s: string) => keys.some((k) => k === s || k.startsWith(`${s}.`) || s.startsWith(`${k}.`)) });
@@ -328,6 +344,11 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
       constructor(public content: any[]) {}
     },
     QuickPickItemKind: { Separator: -1, Default: 0 },
+    RelativePattern: class {
+      constructor(public base: any, public pattern: string) {}
+    },
+    CommentMode: { Editing: 0, Preview: 1 },
+    CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Active: -1, Beside: -2, One: 1 },
@@ -417,16 +438,47 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
       },
       asRelativePath: (u: any) => String(u?.path ?? u),
       fs: {
-        readFile: async () => {
-          throw new Error('ENOENT');
+        readFile: async (u: any) => {
+          const f = env.files.get(u.path);
+          if (!f) {
+            throw new Error('ENOENT');
+          }
+          return Buffer.from(f.data, 'utf8');
         },
-        stat: async () => {
-          throw new Error('ENOENT');
+        stat: async (u: any) => {
+          const f = env.files.get(u.path);
+          if (!f) {
+            throw new Error('ENOENT');
+          }
+          return { type: 1, ctime: f.mtime, mtime: f.mtime, size: Buffer.byteLength(f.data) };
         },
-        readDirectory: async () => {
-          throw new Error('ENOENT');
+        readDirectory: async (u: any) => {
+          const dir = u.path.replace(/\/+$/, '') + '/';
+          const names = [...env.files.keys()].filter((k) => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map((k) => k.slice(dir.length));
+          if (!names.length) {
+            throw new Error('ENOENT');
+          }
+          return names.map((n) => [n, 1]);
         },
       },
+      createFileSystemWatcher: (pattern: any) => {
+        const w = { pattern, change: new EventEmitter<any>(), create: new EventEmitter<any>() };
+        env.fsWatchers.push(w);
+        return { onDidChange: w.change.event, onDidCreate: w.create.event, onDidDelete: new EventEmitter<any>().event, dispose: () => undefined };
+      },
+    },
+    comments: {
+      createCommentController: (id: string, label: string) => ({
+        id,
+        label,
+        options: undefined,
+        createCommentThread: (uri: any, range: any, comments: any[]) => {
+          const thread: any = { uri, range, comments, disposed: false, dispose: () => (thread.disposed = true) };
+          env.commentThreads.push(thread);
+          return thread;
+        },
+        dispose: () => undefined,
+      }),
     },
     languages: { getDiagnostics: () => [] },
     commands: {
@@ -472,7 +524,8 @@ export function createFakeVscode(locale = 'en'): FakeEnv {
       },
     },
     lm: {
-      selectChatModels: async () => [],
+      selectChatModels: async () => env.lmModels,
+      onDidChangeChatModels: env.lmModelsChanged.event,
       registerTool: (name: string, tool: any) => {
         env.tools.set(name, tool);
         return new Disposable(() => env.tools.delete(name));
@@ -669,3 +722,23 @@ export const BODIES = {
     },
   }),
 };
+
+/** A fake chat model: answers with `answer`; requests are recorded in env.lmRequests. */
+export function fakeChatModel(env: FakeEnv, family: string, name = family, answer = 'ok') {
+  return {
+    id: family,
+    family,
+    name,
+    vendor: 'copilot',
+    version: '1',
+    maxInputTokens: 100000,
+    async sendRequest(messages: any[]) {
+      env.lmRequests.push({ model: family, messages });
+      return {
+        text: (async function* () {
+          yield answer;
+        })(),
+      };
+    },
+  };
+}
