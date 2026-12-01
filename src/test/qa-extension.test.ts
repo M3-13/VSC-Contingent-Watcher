@@ -581,7 +581,7 @@ test('btw: auto never falls back to a premium model', async (t) => {
 });
 
 test('btw inline popup: at the cursor, answer streamed into the thread, reply asks again, close disposes; no editor → window', async (t) => {
-  const b = await boot(t, { models: ['gpt-5-mini'], config: { 'contingentWatcher.btw.openIn': 'inline' } });
+  const b = await boot(t, { models: ['gpt-5-mini'], config: { 'contingentWatcher.btw.openIn': 'inline', 'contingentWatcher.btw.model': 'auto' } });
   b.env.vscode.window.activeTextEditor = fakeEditor(b);
   await b.env.commands.get('contingentWatcher.btwInline')!();
   const thread = b.env.commentThreads[0];
