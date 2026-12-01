@@ -87,7 +87,10 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
   const q = snapshots[key] ?? {};
 
   const unlimited = q.unlimited === true;
-  const isCredit = isCreditQuota(key, q);
+  // Usage-based billing: GitHub flags it with token_based_billing (per quota or
+  // top-level); then entitlement/remaining are AI credits and credits_used is exact.
+  const tokenBased = q.token_based_billing === true || body.token_based_billing === true;
+  const isCredit = tokenBased || isCreditQuota(key, q);
   const cf = isCredit ? creditFields(q) : {};
   const entitlement = cf.entitlement ?? num(q.entitlement) ?? 0;
   let remaining = cf.remaining ?? num(q.remaining) ?? num(q.quota_remaining);
@@ -99,7 +102,11 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
     remaining = (entitlement * pct) / 100;
   }
   remaining = Math.max(0, remaining ?? entitlement);
-  const used = Math.max(0, entitlement - remaining);
+  const creditsUsed = isCredit ? num(q.credits_used) : undefined;
+  const used = Math.max(0, creditsUsed ?? entitlement - remaining);
+  if (creditsUsed !== undefined && num(q.remaining) === undefined && num(q.quota_remaining) === undefined) {
+    remaining = Math.max(0, entitlement - creditsUsed);
+  }
 
   const unit: QuotaUnit = isCredit ? 'credits' : 'requests';
 
@@ -110,7 +117,7 @@ export function parseCopilotUser(body: any, now: number = Date.now(), prefer: Un
     unlimited,
     overagePermitted: q.overage_permitted === true,
     overageCount: num(q.overage_count) ?? 0,
-    resetDate: normaliseReset(body.quota_reset_date_utc ?? body.quota_reset_date, now),
+    resetDate: normaliseReset(body.quota_reset_date_utc ?? body.quota_reset_date ?? q.quota_reset_at, now),
     unit,
     quotaId: key,
     plan: typeof body.copilot_plan === 'string' ? body.copilot_plan : undefined,

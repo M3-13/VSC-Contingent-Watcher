@@ -377,5 +377,6 @@
   "1 work day left": "noch 1 Arbeitstag",
   "{0} work days left": "noch {0} Arbeitstage",
   "Usage report": "Verbrauchsbericht",
-  "Usage per chat session and model, stored locally without prompts": "Verbrauch pro Chat-Session und Modell, lokal gespeichert, ohne Prompts"
+  "Usage per chat session and model, stored locally without prompts": "Verbrauch pro Chat-Session und Modell, lokal gespeichert, ohne Prompts",
+  "Not available for company-managed Copilot seats: your organization is billed, so per-model data is only visible to its admins.": "Für Copilot-Lizenzen der Firma nicht verfügbar: Abgerechnet wird über deine Organisation, daher sehen die Daten pro Modell nur deren Admins."
 }
