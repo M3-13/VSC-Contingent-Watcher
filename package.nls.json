@@ -58,6 +58,7 @@
   "cfg.workDays": "Days you work with Copilot. The allowance is spread over these days only, so working fewer days gives you a higher daily budget. Example: `[\"mon\", \"tue\", \"thu\"]`.",
   "cfg.countWeekends.deprecated": "Replaced by `#contingentWatcher.budget.workDays#`.",
   "cmd.toggleTrackingPause": "Pause/Resume Activity Tracking",
+  "cfg.usageReport": "Usage report in the history view: which Copilot chat sessions and models used how much. Each quota increase is split across the chat requests made since the previous refresh, by their size (read from VS Code's local chat history of all workspaces). Stores only session id, a short title, model, date and amount, never prompts. Stays on this computer.",
   "cfg.activityPaused": "Temporarily pause activity tracking (no time or usage is recorded while paused). Also available as **Pause/Resume Activity Tracking**.",
   "cfg.holidays": "Public holidays that count as days off: the allowance is not spread over them (daily budget, pace, forecast and streak). Computed for every year, no network access.",
   "cfg.holidays.none": "No public holidays",

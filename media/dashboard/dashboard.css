@@ -501,6 +501,8 @@ button { font: inherit; color: inherit; }
 @container (min-width: 440px) {
   .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tiles > .tile:last-child:nth-child(odd) { grid-column: auto; }
+  /* 5 tiles: the last one fills the second row (no hole). */
+  .tiles > .tile:last-child:nth-child(3n + 2) { grid-column: span 2; }
 }
 
 .tile {
@@ -1153,6 +1155,46 @@ code {
 .mod-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mod-val .muted { font-size: 11px; }
 .mod-list { gap: 10px; }
+
+/* Usage report: total, top sessions, by model. */
+.use-card { display: grid; gap: 10px; }
+.use-card .card-head { margin-bottom: 0; flex-wrap: wrap; }
+.use-seg [role='radio'] { min-width: 0; padding: 3px 8px; }
+.use-total { font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.use-total b { font-weight: 650; }
+.use-total .muted { font-size: 12.5px; }
+.use-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.use {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 10px;
+  font-size: 12.5px;
+}
+.use-head { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.use-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.use-val { flex: none; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.use-meter { grid-column: 1; height: 3px; }
+.use-meter .meter-fill { background: var(--bar); }
+.use-model {
+  grid-column: 2;
+  justify-self: end;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.use-all { justify-self: start; }
+.use-outside .mod-name { color: var(--muted); }
+.use-outside .meter-fill { background: color-mix(in srgb, var(--fg) 30%, transparent); }
+.use-note { font-size: 11px; color: var(--muted); }
+.use-empty { text-wrap: pretty; }
 
 .sk-rows { display: grid; gap: 10px; padding: 4px 0; }
 .sk-rows .sk-line { animation: pulse 1.4s ease-in-out infinite; }

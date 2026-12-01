@@ -20,6 +20,8 @@ export interface Config {
   statusBarColor: string;
   surplusHint: boolean;
   activityTracking: boolean;
+  /** Usage report: attribute usage to chat sessions and models. */
+  usageReport: boolean;
   /** Activity tracking temporarily paused. */
   activityPaused: boolean;
   /** Public holidays counted as days off. */
@@ -65,6 +67,7 @@ export function readConfig(): Config {
     statusBarColor: c.get<string>('statusBar.color', 'auto'),
     surplusHint: c.get<boolean>('warnings.surplusHint', true),
     activityTracking: c.get<boolean>('activity.enabled', true),
+    usageReport: c.get<boolean>('usageReport.enabled', true) !== false,
     activityPaused: c.get<boolean>('activity.paused', false) === true,
     holidays: holidayRegion(c.get<string>('budget.holidays', 'AT')),
   };

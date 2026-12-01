@@ -51,6 +51,7 @@ const SETTINGS: Record<DashboardSettingKey, true> = {
   statusBarColor: true,
   surplusHint: true,
   activityTracking: true,
+  usageReport: true,
   refreshIntervalMinutes: true,
   alignment: true,
   apiUrl: true,

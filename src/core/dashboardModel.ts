@@ -1,4 +1,5 @@
 import { PaceStatus } from './types';
+import { UsagePeriod } from './usage';
 
 /**
  * Data sent from the extension to the dashboard webview. Everything is
@@ -108,6 +109,16 @@ export interface DashboardModel {
     /** True when items carry credits (show credits instead of request counts). */
     showCredits?: boolean;
   };
+  /**
+   * Usage report like Claude Code's /usage: which chat sessions and models used
+   * how much (local attribution of each quota increase, see core/usage.ts).
+   * All three periods are sent; the webview switches between them locally.
+   * The official per-model numbers (billing token) stay in `models`.
+   */
+  usage: {
+    enabled: boolean;
+    periods: { today: UsagePeriod; week: UsagePeriod; month: UsagePeriod };
+  };
   /** Month-over-month review from archived cycles (newest first, max 6). */
   review: {
     cycles: {
@@ -184,6 +195,7 @@ export interface DashboardModel {
     statusBarColor: string;
     surplusHint: boolean;
     activityTracking: boolean;
+    usageReport: boolean;
     billingTokenSet: boolean;
     refreshIntervalMinutes: number;
     alignment: 'left' | 'right';
@@ -240,6 +252,7 @@ export type DashboardSettingKey =
   | 'statusBarColor'
   | 'surplusHint'
   | 'activityTracking'
+  | 'usageReport'
   | 'refreshIntervalMinutes'
   | 'alignment'
   | 'apiUrl'

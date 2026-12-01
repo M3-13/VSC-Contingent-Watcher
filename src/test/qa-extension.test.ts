@@ -8,6 +8,7 @@
 import { test, TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { BODIES, createFakeVscode, FakeEnv, fakeContext, fakeWebviewView, json, loadExtension, ROOT, stubFetch } from './qa-vscode-mock';
 
@@ -527,6 +528,96 @@ test('commands: billing token flow stores the secret and loads per-model usage',
   assert.equal(b.dashboard().model().models.state, 'notConfigured');
 });
 
+// ------------------------------------------------------------------ usage report
+
+/** Serves the fake's workspace.fs from a real directory. */
+function realFs(b: Boot): void {
+  const { FileType } = b.env.vscode;
+  b.env.vscode.workspace.fs = {
+    readDirectory: async (u: any) =>
+      fs.readdirSync(u.fsPath, { withFileTypes: true }).map((e) => [e.name, e.isDirectory() ? FileType.Directory : FileType.File]),
+    stat: async (u: any) => {
+      const st = fs.statSync(u.fsPath);
+      return { mtime: st.mtimeMs, size: st.size, type: st.isDirectory() ? FileType.Directory : FileType.File };
+    },
+    readFile: async (u: any) => new Uint8Array(fs.readFileSync(u.fsPath)),
+  };
+}
+
+async function until(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !cond(); i++) {
+    await new Promise((r) => setTimeout(r, 2));
+  }
+}
+
+test('usage report: a quota increase is split across the chat requests since the last refresh (all workspaces)', async (t) => {
+  const b = await boot(t); // first refresh: 180 used
+  const user = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-usage-'));
+  t.after(() => fs.rmSync(user, { recursive: true, force: true }));
+  const put = (ws: string, name: string, session: unknown, mtime: number) => {
+    const dir = path.join(user, 'workspaceStorage', ws, 'chatSessions');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(session));
+    fs.utimesSync(path.join(dir, name), new Date(mtime), new Date(mtime));
+  };
+  const req = (text: string, time: number, model: string, size: number) => ({
+    message: { text },
+    response: [{ value: 'r'.repeat(size) }],
+    timestamp: time,
+    modelId: `copilot/${model}`,
+    result: { details: `${model} • 1x` },
+  });
+  const later = NOW + 10 * 60_000;
+  put('ws1', 'a.json', { sessionId: 'A', requests: [req('Fix the login bug PRIVATE-DETAIL', NOW + 60_000, 'Claude Sonnet 4.5', 296)] }, later);
+  put('ws2', 'b.json', { sessionId: 'B', requests: [req('Old request', NOW - 60_000, 'GPT-5', 999), req('Write docs', NOW + 120_000, 'GPT-5', 90)] }, later);
+  put('ws2', 'stale.json', { sessionId: 'S', requests: [req('Yesterday', NOW - 86_400_000, 'GPT-5', 999)] }, NOW - 86_400_000);
+  b.ctx.globalStorageUri = b.env.vscode.Uri.file(path.join(user, 'globalStorage', 'm3-13.copilot-contingent-watcher'));
+  realFs(b);
+  t.mock.timers.setTime(later);
+  b.setBody(() => json(BODIES.requests(112))); // +8 used
+  await b.refresh();
+  await until(() => (b.ctx.globalState.get('usageRecords') as any[] | undefined)?.length === 2);
+  const stored = b.ctx.globalState.get('usageRecords') as any[];
+  // Requests plan: one premium request × 1x each (size only matters for credits). The stale file and
+  // B's request before the last refresh are not counted.
+  assert.deepEqual(
+    stored.map((r) => [r.s, r.m, r.u]),
+    [
+      ['A', 'Claude Sonnet 4.5', 4],
+      ['B', 'GPT-5', 4],
+    ],
+  );
+  assert.ok(!JSON.stringify(stored).includes('rrrr'));
+  const u = b.dashboard().model().usage;
+  assert.equal(u.enabled, true);
+  assert.equal(u.periods.today.total, 8);
+  assert.deepEqual(
+    u.periods.today.sessions.map((s: any) => [s.title, s.models, s.used]),
+    [
+      // Same amount: most recent first. The title is the session's first prompt.
+      ['Old request', ['GPT-5'], 4],
+      ['Fix the login bug PRIVATE-DETAIL', ['Claude Sonnet 4.5'], 4],
+    ],
+  );
+  // No chat request since then → outside chat.
+  t.mock.timers.setTime(later + 10 * 60_000);
+  b.setBody(() => json(BODIES.requests(110)));
+  await b.refresh();
+  await until(() => b.dashboard().model().usage.periods.today.unattributed > 0);
+  assert.equal(b.dashboard().model().usage.periods.today.unattributed, 2);
+  // Turned off: nothing is read or recorded.
+  await b.dashboard().send({ type: 'setSetting', key: 'usageReport', value: false });
+  const before = JSON.stringify(b.ctx.globalState.get('usageRecords'));
+  t.mock.timers.setTime(later + 20 * 60_000);
+  b.setBody(() => json(BODIES.requests(100)));
+  await b.refresh();
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal(JSON.stringify(b.ctx.globalState.get('usageRecords')), before);
+  assert.equal(b.dashboard().model().usage.enabled, false);
+});
+
 // ------------------------------------------------------------------ dashboard model
 
 function workDayHistory(now: number, wd: number[], perDay: number) {
@@ -634,6 +725,7 @@ test('dashboard: every setSetting key writes the right configuration key and val
     ['statusBarColor', '#ff8800', 'contingentWatcher.statusBar.color', '#ff8800'],
     ['surplusHint', false, 'contingentWatcher.warnings.surplusHint', false],
     ['activityTracking', false, 'contingentWatcher.activity.enabled', false],
+    ['usageReport', false, 'contingentWatcher.usageReport.enabled', false],
     ['activityPaused', true, 'contingentWatcher.activity.paused', true],
     ['activityPaused', 'yes', 'contingentWatcher.activity.paused', false],
     ['holidays', 'none', 'contingentWatcher.budget.holidays', 'none'],

@@ -58,6 +58,7 @@
   "cfg.workDays": "Tage, an denen du mit Copilot arbeitest. Das Kontingent wird nur auf diese Tage verteilt – wer weniger Tage arbeitet, hat ein höheres Tagesbudget. Beispiel: `[\"mon\", \"tue\", \"thu\"]`.",
   "cfg.countWeekends.deprecated": "Ersetzt durch `#contingentWatcher.budget.workDays#`.",
   "cmd.toggleTrackingPause": "Aktivitätsaufzeichnung pausieren/fortsetzen",
+  "cfg.usageReport": "Verbrauchsbericht im Verlauf: welche Copilot-Chat-Sessions und Modelle wie viel verbraucht haben. Jeder Anstieg des Kontingents wird auf die Chat-Anfragen seit dem letzten Abruf verteilt, nach ihrer Größe (aus dem lokalen Chat-Verlauf von VS Code aller Workspaces). Speichert nur Session-ID, einen kurzen Titel, Modell, Datum und Menge, nie Prompts. Bleibt auf diesem Computer.",
   "cfg.activityPaused": "Aktivitätsaufzeichnung vorübergehend pausieren (solange pausiert, werden weder Zeit noch Verbrauch aufgezeichnet). Auch über **Aktivitätsaufzeichnung pausieren/fortsetzen**.",
   "cfg.holidays": "Gesetzliche Feiertage, die als freie Tage zählen: Das Kontingent wird nicht auf sie verteilt (Tagesbudget, Tempo, Prognose und Serie). Wird für jedes Jahr berechnet, ohne Netzwerkzugriff.",
   "cfg.holidays.none": "Keine Feiertage",

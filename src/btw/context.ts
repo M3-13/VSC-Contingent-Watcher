@@ -118,14 +118,41 @@ function sessionDirs(ext: vscode.ExtensionContext): vscode.Uri[] {
   return [vscode.Uri.joinPath(ext.globalStorageUri, '..', 'emptyWindowChatSessions')];
 }
 
-interface SessionFile {
+/**
+ * Chat session directories of every workspace (and of empty windows), for the
+ * usage report: <user>/workspaceStorage/<hash>/chatSessions and
+ * <user>/globalStorage/emptyWindowChatSessions.
+ */
+export async function allSessionDirs(ext: vscode.ExtensionContext, maxWorkspaces = 400): Promise<vscode.Uri[]> {
+  const user = vscode.Uri.joinPath(ext.globalStorageUri, '..', '..');
+  // This window's own directory first, so it is never cut off by the limit.
+  const dirs = [...sessionDirs(ext), vscode.Uri.joinPath(user, 'globalStorage', 'emptyWindowChatSessions')];
+  const root = vscode.Uri.joinPath(user, 'workspaceStorage');
+  try {
+    const entries = await vscode.workspace.fs.readDirectory(root);
+    for (const [name, type] of entries.slice(0, maxWorkspaces)) {
+      if (type === vscode.FileType.Directory) {
+        dirs.push(vscode.Uri.joinPath(root, name, 'chatSessions'));
+      }
+    }
+  } catch {
+    // No workspace storage (yet).
+  }
+  const seen = new Set<string>();
+  return dirs.filter((d) => {
+    const k = d.toString();
+    return !seen.has(k) && !!seen.add(k);
+  });
+}
+
+export interface SessionFile {
   uri: vscode.Uri;
   name: string;
   mtime: number;
   size: number;
 }
 
-async function listSessionFiles(dir: vscode.Uri): Promise<SessionFile[]> {
+export async function listSessionFiles(dir: vscode.Uri): Promise<SessionFile[]> {
   let entries: [string, vscode.FileType][];
   try {
     entries = await vscode.workspace.fs.readDirectory(dir);

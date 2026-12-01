@@ -39,12 +39,15 @@
     /** Expanded "this week" rows and whether all rows are shown. */
     weekOpen: new Set(),
     weekAll: false,
+    /** Usage report period and whether all top sessions are shown. */
+    usagePeriod: ['today', 'week', 'month'].includes(saved.usagePeriod) ? saved.usagePeriod : 'today',
+    usageAll: false,
   };
   /** The intro animation plays once per webview, never again after a re-creation. */
   let introPending = !saved.introDone && !saved.model;
 
   function persist() {
-    safe(() => vscode.setState({ tab: ui.tab, scroll: ui.scroll, streakTier: ui.streakTier, introDone: !introPending, model: model && model.state === 'ok' ? model : undefined }));
+    safe(() => vscode.setState({ tab: ui.tab, scroll: ui.scroll, streakTier: ui.streakTier, usagePeriod: ui.usagePeriod, introDone: !introPending, model: model && model.state === 'ok' ? model : undefined }));
   }
 
   /** Mirrors ACCENT_PRESETS in src/core/appearance.ts. */
@@ -162,7 +165,8 @@
     return f.format(-Math.round(diff / 86400), 'day');
   }
 
-  function resetText(iso) {
+  /** "Resets in 7 days · 5 work days left · Dec 1"; daysLeft = budget days left incl. today. */
+  function resetText(iso, daysLeft) {
     const reset = new Date(iso);
     const f = rtf();
     const hours = (reset.getTime() - Date.now()) / 3600000;
@@ -175,7 +179,9 @@
       const days = Math.round((startOfDay(reset).getTime() - startOfDay(new Date()).getTime()) / 86400000);
       when = f.format(days, 'day');
     }
-    return `${raw('resets', when)} · ${fmtDate(reset)}`;
+    const left = typeof daysLeft === 'number' && Number.isFinite(daysLeft) ? Math.max(0, Math.ceil(daysLeft - 1e-6)) : undefined;
+    const work = left === undefined ? '' : ` · ${left === 1 ? raw('workDaysLeftOne') : raw('workDaysLeft', fmt(left))}`;
+    return `${raw('resets', when)}${work} · ${fmtDate(reset)}`;
   }
 
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -501,7 +507,7 @@
     const f = model.forecast || {};
     const status = f.status || (q.unlimited ? 'unlimited' : 'onTrack');
     const chip = `<span class="chip">${statusIcon(status)}${esc(f.statusLabel || raw('unlimited'))}</span>`;
-    const reset = `<span class="reset">${icon.calendar}<span>${esc(resetText(q.resetDate))}</span></span>`;
+    const reset = `<span class="reset">${icon.calendar}<span>${esc(resetText(q.resetDate, q.unlimited ? undefined : f.daysLeft))}</span></span>`;
 
     if (q.unlimited) {
       return `<section class="card hero st-unlimited" aria-label="${t('title')}">
@@ -579,7 +585,6 @@
       }),
     );
     if (!q.unlimited && f) {
-      list.push(tile({ icon: icon.target, label: t('dailyBudget'), value: fmt(budget), unit: perDayUnit, sub: t('budgetDaysLeft', fmt(f.daysLeft)) }));
       const paceTone = f.burnRate > Math.max(budget, m.planPerDay) * 1.05 ? 'bad' : f.burnRate > m.planPerDay * 1.05 ? 'warn' : 'good';
       list.push(tile({ icon: icon.speed, label: t('pace'), value: fmt(f.burnRate), unit: perDayUnit, sub: t('planPerDay', fmt(m.planPerDay)), tone: paceTone }));
       const ahead = m.buffer >= 0;
@@ -1013,39 +1018,86 @@
     return long ? raw('requestsAmount', fmt(x.quantity)) : fmt(x.quantity);
   }
 
-  function modelsCard() {
-    const m = model.models || { state: 'notConfigured', items: [] };
-    let body;
-    let side = '';
-    if (m.state === 'notConfigured') {
-      body = `<div class="empty-inline"><p class="muted">${t('modelsNeedToken')}</p>
-        <button class="btn primary small" data-cmd="configureBillingToken" data-k="tok-add">${icon.key}${t('addToken')}</button></div>`;
-    } else if (m.state === 'loading') {
-      body = `<div class="sk-rows" aria-hidden="true"><span class="sk-line w80"></span><span class="sk-line w60"></span><span class="sk-line w40"></span></div>
-        <p class="sr-only" role="status">${t('modelsLoading')}</p>`;
-    } else if (m.state === 'error') {
-      body = `<div class="empty-inline"><p><strong>${t('modelsError')}</strong></p>${m.errorMessage ? `<p class="err-msg">${esc(m.errorMessage)}</p>` : ''}
-        <div class="btn-row"><button class="btn secondary small" data-cmd="refresh" data-k="mod-retry">${icon.refresh}${t('retry')}</button>
-        <button class="btn secondary small" data-cmd="configureBillingToken" data-k="mod-conf">${icon.key}${t('configureToken')}</button></div></div>`;
-    } else {
-      const items = m.items || [];
-      side = m.periodLabel ? `<span class="card-sub">${esc(m.periodLabel)}</span>` : '';
-      body =
-        items.length === 0
-          ? `<p class="muted small">${t('modelsEmpty')}</p>`
-          : `<ul class="mod-list">${items
-              .map(
-                (x, i) => `<li class="mod ${i === 0 ? 'top' : ''}" title="${esc(`${x.model}: ${modelAmount(x, true)}`)}">
-            <div class="mod-head"><span class="mod-name">${esc(x.model)}</span><span class="mod-val"><span class="muted">${esc(modelAmount(x, false))}</span> <b>${pct(
-              x.share * 100,
-            )}</b></span></div>
-            <div class="meter mod-meter"><span class="meter-fill" data-w="${clamp(x.share * 100, 0, 100)}"></span></div></li>`,
-              )
-              .join('')}</ul>`;
-      body += `<div class="card-foot"><button class="link subtle" data-cmd="clearBillingToken" data-k="tok-rm">${t('removeToken')}</button></div>`;
+  const USAGE_PERIODS = ['today', 'week', 'month'];
+
+  /** One "By model" row: name, amount + share, thin bar. */
+  function modelRow(name, amount, share, cls = '', title = '') {
+    return `<li class="mod ${cls}" title="${esc(title || `${name}: ${amount}`)}">
+      <div class="mod-head"><span class="mod-name">${esc(name)}</span><span class="mod-val"><span class="muted">${esc(amount)}</span> <b>${pct(
+        share * 100,
+      )}</b></span></div>
+      <div class="meter mod-meter"><span class="meter-fill" data-w="${clamp(share * 100, 0, 100)}"></span></div></li>`;
+  }
+
+  /** Usage report (like /usage): total, top sessions and models for today, 7 days or this month. */
+  function usageCard() {
+    const u = model.usage || { enabled: false, periods: {} };
+    const head = (side) => `<div class="card-head"><h2 id="use-title">${icon.cpu}${t('usage')}</h2>${side}</div>`;
+    if (!u.enabled) {
+      return `<section class="card" aria-labelledby="use-title">${head('')}
+        <div class="empty-inline"><p><strong>${t('usageOffTitle')}</strong></p><p class="muted">${t('usageOffText')}</p>
+        <button class="btn primary small" data-action="enableUsage" data-k="use-on">${t('turnOn')}</button></div></section>`;
     }
-    return `<section class="card" aria-labelledby="mod-title">
-      <div class="card-head"><h2 id="mod-title">${icon.cpu}${t('perModel')}</h2>${side}</div>${body}</section>`;
+    const key = ui.usagePeriod;
+    const labels = { today: t('today'), week: t('usageWeek'), month: t('usageMonth') };
+    const seg = `<div class="segmented seg-compact use-seg" role="radiogroup" aria-label="${t('usage')}" data-count="3">${USAGE_PERIODS.map((v) => {
+      const on = v === key;
+      return `<button role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-action="usagePeriod" data-value="${v}" data-k="use-${v}"><span>${labels[v]}</span></button>`;
+    }).join('')}</div>`;
+    const p = (u.periods && u.periods[key]) || { total: 0, sessions: [], sessionCount: 0, models: [], unattributed: 0 };
+    const unitL = unit();
+    const amount = (n) => `${fmt(n)} ${unitL}`.trim();
+
+    // Official per-model numbers for the month when a billing token is set.
+    const m = model.models || { state: 'notConfigured', items: [] };
+    const billing = key === 'month' && m.state === 'ok' && (m.items || []).length > 0;
+    const billingErr = key === 'month' && m.state === 'error';
+
+    if (!(p.total > 0) && !billing) {
+      return `<section class="card use-card" aria-labelledby="use-title">${head(seg)}<p class="muted small use-empty">${t('usageEmpty')}</p></section>`;
+    }
+
+    let sessions = '';
+    if (p.sessions.length) {
+      const shown = ui.usageAll ? p.sessions : p.sessions.slice(0, 5);
+      sessions = `<h3 class="sub-h">${t('topSessions')}</h3><ul class="use-list">${shown
+        .map((x) => {
+          const title = x.title || raw('untitledChat');
+          const mdl = x.models && x.models.length ? x.models[0] : '';
+          const more = x.models && x.models.length > 1 ? ` +${x.models.length - 1}` : '';
+          const tip = `${title}\n${(x.models || []).join(', ')}${x.models && x.models.length ? ' · ' : ''}${relativePast(x.lastActive)}`;
+          return `<li class="use" title="${esc(tip)}"><span class="use-head"><span class="use-title">${esc(title)}</span><span class="use-val">${esc(
+            fmt(x.used),
+          )}</span></span>
+            <span class="meter use-meter"><span class="meter-fill" data-w="${clamp(x.share * 100, 0, 100)}"></span></span>${
+              mdl ? `<span class="use-model">${esc(mdl)}${esc(more)}</span>` : ''
+            }</li>`;
+        })
+        .join('')}</ul>${
+        p.sessions.length > 5
+          ? `<button class="link subtle use-all" data-action="toggleUsageAll" data-k="use-all">${t(ui.usageAll ? 'showLess' : 'showAll')}</button>`
+          : ''
+      }`;
+    }
+
+    let byModel;
+    if (billing) {
+      byModel = `<ul class="mod-list">${m.items
+        .map((x) => modelRow(x.model, modelAmount(x, false), x.share, '', `${x.model}: ${modelAmount(x, true)}`))
+        .join('')}</ul><p class="use-note">${t('githubBilling')}${m.periodLabel ? ` · ${esc(m.periodLabel)}` : ''}</p>`;
+    } else {
+      const rows = p.models.map((x) => modelRow(x.model || raw('unknownModel'), amount(x.used), x.share));
+      if (p.unattributed > 0) {
+        rows.push(modelRow(raw('outsideChat'), amount(p.unattributed), p.total > 0 ? p.unattributed / p.total : 0, 'use-outside', raw('outsideChatHint')));
+      }
+      byModel = `<ul class="mod-list">${rows.join('')}</ul><p class="use-note" title="${t('usageEstimatedHint')}">${t('usageEstimated')}${
+        billingErr ? ` · <span title="${esc(m.errorMessage || '')}">${t('modelsError')}</span>` : ''
+      }</p>`;
+    }
+
+    const total = p.total > 0 ? `<p class="use-total"><b>${esc(fmt(p.total))}</b> <span class="muted">${esc(unitL)}</span></p>` : '';
+    return `<section class="card use-card" aria-labelledby="use-title">${head(seg)}${total}${sessions}
+      <h3 class="sub-h">${t('byModel')}</h3>${byModel}</section>`;
   }
 
   // ---------------------------------------------------------------- settings controls
@@ -1345,6 +1397,7 @@
       `${providerControl()}
       ${tokenRow}
       ${row('activityTracking', s.activityTracking, t('activityTracking'), t('activityTrackingHint'))}
+      ${row('usageReport', s.usageReport, t('usageReportSetting'), t('usageReportHint'))}
       <div class="field"><label class="field-label" for="api-url">${t('apiUrl')}</label>
         <input class="text" id="api-url" type="url" spellcheck="false" autocomplete="off" data-k="api-url" value="${esc(s.apiUrl || '')}" placeholder="${t(
           'apiUrlPlaceholder',
@@ -1444,7 +1497,7 @@
   }
 
   function historyPanel() {
-    return `<div class="grid">${activityCard()}${reviewCard()}${modelsCard()}</div>`;
+    return `<div class="grid">${activityCard()}${reviewCard()}${usageCard()}</div>`;
   }
 
   function tipsPanel() {
@@ -1744,6 +1797,23 @@
         refreshPanel('history');
         break;
       }
+      case 'enableUsage':
+        setSetting('usageReport', true);
+        break;
+      case 'usagePeriod': {
+        const v = el.getAttribute('data-value') || 'today';
+        if (USAGE_PERIODS.includes(v) && v !== ui.usagePeriod) {
+          ui.usagePeriod = v;
+          ui.usageAll = false;
+          persist();
+          refreshPanel('history');
+        }
+        break;
+      }
+      case 'toggleUsageAll':
+        ui.usageAll = !ui.usageAll;
+        refreshPanel('history');
+        break;
       case 'toggleWeekAll':
         ui.weekAll = !ui.weekAll;
         refreshPanel('history');

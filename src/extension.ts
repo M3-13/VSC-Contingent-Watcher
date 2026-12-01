@@ -23,6 +23,8 @@ import { BillingService } from './billingService';
 import { resolveColor } from './core/appearance';
 import { expectedSurplus } from './core/surplus';
 import { BtwWindow, openBtwWindow } from './btw/btwWindow';
+import { UsageReport } from './usageReport';
+import { usageDelta } from './core/usage';
 
 const BILLING_URL = 'https://github.com/settings/billing';
 const COPILOT_SETTINGS_URL = 'https://github.com/settings/copilot';
@@ -45,6 +47,7 @@ const SETTING_KEYS: Partial<Record<DashboardSettingKey, string>> = {
   statusBarColor: 'statusBar.color',
   surplusHint: 'warnings.surplusHint',
   activityTracking: 'activity.enabled',
+  usageReport: 'usageReport.enabled',
   refreshIntervalMinutes: 'refreshIntervalMinutes',
   alignment: 'statusBar.alignment',
   apiUrl: 'auth.apiUrl',
@@ -67,6 +70,7 @@ class Controller implements vscode.Disposable {
   private manualRefreshing = false;
   readonly activity: ActivityTracker;
   readonly billing: BillingService;
+  readonly usage: UsageReport;
   readonly copilot = new CopilotOptions();
 
   constructor(
@@ -77,9 +81,11 @@ class Controller implements vscode.Disposable {
     this.service = new QuotaService(log);
     this.activity = new ActivityTracker(context.globalState, this.cfg.activityTracking, this.cfg.activityPaused);
     this.billing = new BillingService(context.secrets, log);
+    this.usage = new UsageReport(context, context.globalState, log, this.cfg.usageReport);
     // Re-render the dashboard when background data changes.
     this.activity.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
     this.billing.onDidChange(() => this.dashboard?.update(this.model()));
+    this.usage.onDidChange(() => this.dashboard?.visible && this.dashboard.update(this.model()));
     this.bar = new StatusBar(this.cfg);
     this.dashboard = new DashboardViewProvider(context.extensionUri, {
       getModel: () => this.model(),
@@ -132,6 +138,7 @@ class Controller implements vscode.Disposable {
   onConfigChanged(): void {
     this.cfg = readConfig();
     this.activity.setEnabled(this.cfg.activityTracking, this.cfg.activityPaused);
+    this.usage.setEnabled(this.cfg.usageReport);
     this.schedule();
     if (this.view.kind === 'ok') {
       this.view = { ...this.view, forecast: this.forecast(this.view.snap) };
@@ -197,6 +204,10 @@ class Controller implements vscode.Disposable {
         if (prev && prev.resetDate === res.snapshot.resetDate && res.snapshot.used > prev.used) {
           await this.activity.recordUsage(res.snapshot.used - prev.used);
         }
+        // Not awaited: reading chat session files must not delay the status bar.
+        void this.usage
+          .record(usageDelta(prev, res.snapshot), prev?.fetchedAt ?? 0, res.snapshot.fetchedAt, res.snapshot.unit)
+          .catch((e) => this.log.warn(`usage report: ${String(e)}`));
         void this.billing.refresh();
         const forecast = this.forecast(res.snapshot);
         this.view = { kind: 'ok', snap: res.snapshot, forecast };
@@ -264,6 +275,10 @@ class Controller implements vscode.Disposable {
       models: this.modelsSection(data?.snap),
       review: this.reviewSection(data?.snap),
       activity: this.activitySection(),
+      usage: {
+        enabled: this.cfg.usageReport,
+        periods: this.usage.report(Date.now(), data?.snap.unit ?? 'requests'),
+      },
       tips: data
         ? relevantTips(
             situationsFor({
@@ -299,6 +314,7 @@ class Controller implements vscode.Disposable {
         statusBarColor: this.cfg.statusBarColor,
         surplusHint: this.cfg.surplusHint,
         activityTracking: this.cfg.activityTracking,
+        usageReport: this.cfg.usageReport,
         billingTokenSet: this.billing.tokenSet,
       },
     };
@@ -491,7 +507,7 @@ class Controller implements vscode.Disposable {
       v = typeof value === 'string' ? value.trim() : '';
     } else if (key === 'holidays') {
       v = holidayRegion(value);
-    } else if (key === 'activityPaused' || key === 'activityTracking') {
+    } else if (key === 'activityPaused' || key === 'activityTracking' || key === 'usageReport') {
       v = value === true;
     } else if (key === 'workDays') {
       const days = Array.isArray(value) ? [...new Set(value.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b) : [];
@@ -516,6 +532,7 @@ class Controller implements vscode.Disposable {
     }
     this.bar.dispose();
     this.activity.dispose();
+    this.usage.dispose();
     this.billing.dispose();
   }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht
+
+- Verlauf: Karte „Verbrauch“ wie `/usage` in Claude Code: Gesamt, Top-Sessions und Verbrauch pro Modell für Heute, 7 Tage oder Monat; geschätzt aus dem lokalen Chat-Verlauf, ohne Prompts zu speichern (`contingentWatcher.usageReport.enabled`); mit Token die offiziellen GitHub-Zahlen pro Modell
+- Übersicht: Kachel „Tagesbudget“ entfällt (steht unter „Heute“); die Reset-Zeile nennt die verbleibenden Arbeitstage
+
 ## 0.3.0
 
 - btw-Fenster (Strg+Alt+Umschalt+B): eine Nebenfrage neben dem Chat, im Extension-Design, ohne Session-Wechsel; Kontext aus Session (inkl. Agent-Aktionen), Git-Diff, bearbeiteten Dateien und Editor; Modell der Session

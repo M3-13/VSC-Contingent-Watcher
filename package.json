@@ -447,6 +447,11 @@
           "default": true,
           "markdownDescription": "%cfg.activity%"
         },
+        "contingentWatcher.usageReport.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%cfg.usageReport%"
+        },
         "contingentWatcher.activity.paused": {
           "type": "boolean",
           "default": false,
