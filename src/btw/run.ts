@@ -23,7 +23,7 @@ export interface BtwStart {
 export type BtwOutcome =
   | { kind: 'done' }
   | { kind: 'cancelled' }
-  | { kind: 'error'; message: string; fix?: 'openSettings' };
+  | { kind: 'error'; message: string; /** btw settings, or the verify model list in the dashboard. */ fix?: 'openSettings' | 'verifyModels' };
 
 export interface BtwSink {
   onStart(start: BtwStart): void;

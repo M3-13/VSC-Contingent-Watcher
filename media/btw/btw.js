@@ -64,6 +64,7 @@
     clear: I('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.25c.05.7.6 1.25 1.3 1.25h3.2c.7 0 1.25-.55 1.3-1.25l.6-8.25"/>'),
     aside: I('<path d="M2.5 4.5h7M2.5 8h5M2.5 11.5h4"/><path d="M10.5 7.25a2.75 2.75 0 1 1 1.6 2.5L10.5 11z"/>'),
     warn: I('<path d="M8 2.25 14.25 13.5H1.75z"/><path d="M8 6.5v3M8 11.6v.01"/>'),
+    verify: I('<path d="M8 1.75 13 3.75v4c0 3-2.2 5.4-5 6.5-2.8-1.1-5-3.5-5-6.5v-4z"/><path d="M5.75 8.1 7.4 9.75l3-3.25"/>'),
   };
 
   // ---------------------------------------------------------------- markdown (safe subset)
@@ -337,12 +338,37 @@
     </div>`;
   }
 
+  const isVerify = () => !!card && card.kind === 'verify';
+
+  /** Verdict of a verification from its first line ("✅ …", "⚠️ …", "❌ …"). */
+  function verdict(text) {
+    const first = String(text || '').trimStart();
+    return first.startsWith('✅') ? 'ok' : first.startsWith('⚠') ? 'issues' : first.startsWith('❌') ? 'wrong' : '';
+  }
+
+  /** Verification tag and model (shown as soon as it is known): above the question. */
+  function verifyTagHtml() {
+    const c = card;
+    return `<span class="vtag">${icon.verify}<span>${t('verification')}</span></span>${c.model ? `<span class="vmodel">${esc(c.model)}</span>` : ''}`;
+  }
+
+  /** Focus and the checked answer (collapsed): below the question. */
+  function verifyBoxHtml() {
+    const c = card;
+    let h = c.focus ? `<p class="vfocus">${t('focus', c.focus)}</p>` : '';
+    if (c.checked) {
+      h += `<details class="checked"><summary>${t('checkedAnswer')}</summary><div class="md">${markdown(c.checked)}</div></details>`;
+    }
+    return h;
+  }
+
   function answerHtml() {
     const c = card;
+    const pre = c.note ? `<p class="note hint">${icon.warn}<span>${esc(c.note)}</span></p>` : '';
     if (c.status === 'thinking' || (c.status === 'streaming' && !c.answer)) {
-      return `<p class="thinking">${t('thinking')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>`;
+      return `${pre}<p class="thinking">${t(isVerify() ? 'verifying' : 'thinking')}<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>`;
     }
-    let h = c.answer ? markdown(c.answer) : '';
+    let h = pre + (c.answer ? markdown(c.answer) : '');
     if (c.status === 'streaming') {
       const caret = '<span class="caret" aria-hidden="true"></span>';
       const m = /<\/(?:p|li|h\d|blockquote)>(?:<\/(?:ul|ol)>)?$/.exec(h);
@@ -367,14 +393,18 @@
       parts.push(esc(c.model) + (c.free ? ` <span class="sep" aria-hidden="true">·</span> ${t('free')}` : ''));
     }
     const fix =
-      c.fix === 'openSettings' && !busy()
+      c.fix && !busy()
         ? `<button type="button" class="tool primary" data-act="openSettings">${icon.gear}<span>${t('openSettings')}</span></button>`
         : '';
     const copy =
       c.answer && !busy()
         ? `<button type="button" class="tool" data-act="copy" title="${t('copyAnswer')}" aria-label="${t('copyAnswer')}">${icon.copy}<span>${t('copy')}</span></button>`
         : '';
-    return `<p class="meta">${parts.join(' <span class="sep" aria-hidden="true">·</span> ')}</p>${fix}${copy}`;
+    const verify =
+      !isVerify() && c.status === 'done' && c.answer
+        ? `<button type="button" class="tool" data-act="verify" title="${t('verifyHint')}" aria-label="${t('verifyHint')}">${icon.verify}<span>${t('verify')}</span></button>`
+        : '';
+    return `<p class="meta">${parts.join(' <span class="sep" aria-hidden="true">·</span> ')}</p>${fix}${verify}${copy}`;
   }
 
   function renderBody() {
@@ -389,16 +419,48 @@
     }
     let el = document.getElementById('card');
     if (!el || el.getAttribute('data-id') !== card.id) {
-      body.innerHTML = `<article class="card" id="card" data-id="${esc(card.id)}" aria-labelledby="q">
+      body.innerHTML = `<article class="card${isVerify() ? ' verify' : ''}" id="card" data-id="${esc(card.id)}" aria-labelledby="q">
+        <p class="vhead" id="vhead"></p>
         <h2 class="q" id="q"></h2>
+        <div class="vbox" id="vbox"></div>
         <div class="a md" id="answer"></div>
         <div class="foot" id="foot"></div>
       </article>`;
       el = document.getElementById('card');
-      const q = document.getElementById('q');
-      if (q) {
-        q.textContent = card.question;
+    }
+    const q = document.getElementById('q');
+    if (q && q.textContent !== card.question) {
+      q.textContent = card.question;
+    }
+    const vhead = document.getElementById('vhead');
+    if (vhead) {
+      const html = isVerify() ? verifyTagHtml() : '';
+      if (vhead.innerHTML !== html) {
+        vhead.innerHTML = html;
       }
+      vhead.hidden = !html;
+    }
+    const vbox = document.getElementById('vbox');
+    if (vbox) {
+      const html = isVerify() ? verifyBoxHtml() : '';
+      // Re-render only when it changed, and keep an opened "Checked answer" open.
+      const key = `${card.id}:${html.length}`;
+      if (vbox.getAttribute('data-key') !== key) {
+        const open = !!vbox.querySelector('details[open]');
+        vbox.innerHTML = html;
+        vbox.setAttribute('data-key', key);
+        const d = vbox.querySelector('details');
+        if (d && open) {
+          d.setAttribute('open', '');
+        }
+      }
+      vbox.hidden = !html;
+    }
+    if (el) {
+      const v = isVerify() && card.status !== 'thinking' ? verdict(card.answer) : '';
+      el.classList.toggle('v-ok', v === 'ok');
+      el.classList.toggle('v-issues', v === 'issues');
+      el.classList.toggle('v-wrong', v === 'wrong');
     }
     const a = document.getElementById('answer');
     if (a) {
@@ -445,6 +507,9 @@
         return;
       case 'openSettings':
         vscode.postMessage({ type: 'openSettings' });
+        return;
+      case 'verify':
+        vscode.postMessage({ type: 'verify' });
         return;
     }
   }
@@ -513,7 +578,7 @@
         if (built) {
           schedule();
           if (was && was !== 'done' && card.status === 'done') {
-            live.textContent = S.answerReady || '';
+            live.textContent = (card.kind === 'verify' ? S.verifyReady : S.answerReady) || '';
           }
         }
         return;

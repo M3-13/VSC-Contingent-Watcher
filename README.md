@@ -40,6 +40,7 @@
 - 🔥 **Serie:** zählt die Tage im Plan, über Monate hinweg, mit einem Symbol in fünf Stufen
 - 🕒 **Verlauf:** aktive Zeit und Verbrauch pro Repository und Branch, dazu ein Verbrauchsbericht pro Chat-Session und Modell
 - 💬 **btw:** eine Nebenfrage neben dem Chat, auch während der Agent arbeitet
+- ✅ **Prüfen:** die letzte Antwort des Agents mit `/verify` von einem stärkeren Modell gegenprüfen lassen
 - 🔔 **Warnungen:** bei Schwellenwerten, zu hohem Tempo und bevor Kontingent ungenutzt verfällt
 - 💳 **AI-Credits:** erkennt die nutzungsbasierte Abrechnung automatisch; ältere Pläne mit Premium-Anfragen funktionieren weiterhin
 - 🔒 **Lokal:** nutzt die GitHub-Anmeldung von VS Code, speichert keinen Token und sendet keine Telemetrie
@@ -133,10 +134,20 @@ Eine Frage, eine Antwort, sofort, auch während der Agent arbeitet. Wie `/btw` i
 - **Öffnen:** `Strg+Alt+Umschalt+B` / `Cmd+Alt+Shift+B` oder **Copilot Contingent: Nebenfrage stellen (btw)**. Das Fenster öffnet sich neben dem Editor, als eigenes Fenster oder als Inline-Popup im Editor (`Strg+Alt+Umschalt+I`).
 - **Aus dem Chat:** `/btw deine Frage` leitet die Frage ins btw-Fenster, im Copilot- und im Local-Harness. Der Agent beantwortet sie nicht selbst und arbeitet danach weiter. Bei der ersten Nachfrage von VS Code **Immer erlauben** wählen.
 - **Kontext:** die laufende Chat-Sitzung (letzte Runden inklusive der Agent-Aktionen), nicht committete Git-Änderungen, zuletzt bearbeitete Dateien und dein Editor.
-- **Modell:** *wie im Chat* oder *Auto* (das günstigste verfügbare aus deiner Liste, nie ein Premium-Modell).
+- **Modell:** *wie im Chat* oder *Auto* (das günstigste verfügbare aus deiner Liste, nie ein Premium-Modell). Die Liste für *Auto* pflegst du im Dashboard: Modelle aus den verfügbaren Copilot-Modellen hinzufügen, mit × entfernen und per Drag & Drop oder mit den Pfeilen sortieren.
 - In deinem Chat landet nichts, es entsteht keine neue Sitzung. `Esc` bringt dich zurück.
 
 <br clear="right">
+
+#### Prüfen mit einem stärkeren Modell (Verify)
+
+Hat der Agent etwas ausgearbeitet oder eine Frage beantwortet, kann ein **stärkeres Modell** das Ergebnis kritisch gegenprüfen: Stimmt es, fehlen Randfälle, gibt es Bugs oder Risiken, und beantwortet es überhaupt die Frage? Die Prüfung beginnt mit einem kurzen Urteil (✅ sieht korrekt aus / ⚠️ Probleme gefunden / ❌ falsch) und listet danach die Befunde, in deiner VS-Code-Sprache. Sie ist rein lesend: keine Tools, keine Änderungen.
+
+- **Aus dem Chat:** `/verify` prüft die letzte Antwort der laufenden Chat-Sitzung, inklusive der Agent-Aktionen, der bearbeiteten Dateien und des Git-Diffs. Optional mit Schwerpunkt: `/verify Thread-Sicherheit`. Alternativ der Befehl **Copilot Contingent: Letzte Chat-Antwort mit stärkerem Modell prüfen** oder die Schaltfläche im Dashboard.
+- **Im btw-Fenster:** jede fertige Antwort hat die Schaltfläche **Prüfen**.
+- **Ergebnis:** eine als *Prüfung* markierte Karte im btw-Fenster, mit dem verwendeten Modell im Kopf und der geprüften Antwort zum Aufklappen.
+- **Modell:** das erste verfügbare aus `contingentWatcher.verify.models` (Standard: Claude Opus, GPT-5, Claude Sonnet, Gemini Pro; kleinere Varianten wie mini, flash oder haiku zählen nicht). Die Liste pflegst du im Dashboard unter *Prüfen* genauso wie die btw-Liste. Ist keines verfügbar, prüft das Modell des Chats, und die Karte sagt das.
+- **Kosten:** Stärkere Modelle verbrauchen mehr AI-Credits. Das Modell steht deshalb schon in der Bestätigung von VS Code und im Kopf der Karte.
 
 ### Warnungen und Verfall-Hinweis
 
@@ -179,9 +190,10 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 | `contingentWatcher.activity.paused` | `false` | Aufzeichnung vorübergehend pausieren. |
 | `contingentWatcher.usageReport.enabled` | `true` | Verbrauch pro Chat-Session und Modell aufzeichnen (nur lokal, ohne Prompts). |
 | `contingentWatcher.btw.model` | `chat` | Modell für btw: `chat` (wie die Chat-Sitzung) oder `auto` (günstigstes aus `btw.cheapModels`). |
-| `contingentWatcher.btw.cheapModels` | `gpt-5-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `claude-haiku`, `gemini-flash` | Günstige Modelle für `auto`, in dieser Reihenfolge. Im Dashboard per Auswahlliste aus den verfügbaren Copilot-Modellen. |
+| `contingentWatcher.btw.cheapModels` | `gpt-5-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `claude-haiku`, `gemini-flash` | Günstige Modelle für `auto`, in dieser Reihenfolge. Im Dashboard: aus den verfügbaren Copilot-Modellen hinzufügen, entfernen und sortieren. |
 | `contingentWatcher.btw.openIn` | `side` | btw-Fenster neben dem Editor (`side`), als eigenes Fenster (`window`) oder als Inline-Popup im Editor (`inline`). |
 | `contingentWatcher.btw.includeChat` | `true` | btw darf die aktuelle Chat-Sitzung lesen (lokaler Chat-Speicher von VS Code). |
+| `contingentWatcher.verify.models` | `claude-opus`, `gpt-5`, `claude-sonnet`, `gemini-pro` | Starke Modelle für *Prüfen* (`/verify`), stärkstes zuerst; das erste verfügbare prüft. Präfix-Vergleich ohne kleinere Varianten (mini, flash, haiku); bei mehreren Treffern die neueste Version. Im Dashboard wie die btw-Liste bearbeitbar. |
 
 </details>
 
@@ -199,6 +211,7 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 | **Copilot Contingent: Verbrauch pro Modell einrichten (GitHub-Token)** | Optionaler Token für die offiziellen Zahlen pro Modell |
 | **Copilot Contingent: Nebenfrage stellen (btw)** | btw-Fenster öffnen (`Strg+Alt+Umschalt+B`) |
 | **Copilot Contingent: Nebenfrage inline stellen (btw)** | btw als Popup an der Cursorposition (`Strg+Alt+Umschalt+I`) |
+| **Copilot Contingent: Letzte Chat-Antwort mit stärkerem Modell prüfen** | Die letzte Antwort der Chat-Sitzung von einem stärkeren Modell prüfen lassen (wie `/verify`), Ergebnis im btw-Fenster |
 | **Copilot Contingent: Log anzeigen** | Anbieter, URL und HTTP-Status der Abfragen |
 
 ## Datenschutz
@@ -207,7 +220,7 @@ Alle Einstellungen findest du auch im Tab *Einstellungen* des Dashboards.
 - **Was gelesen wird:**
   - dein Kontingent über den Endpunkt `copilot_internal/user` deiner GitHub-API (github.com, GHE.com oder Enterprise Server)
   - optional die Abrechnung pro Modell über die GitHub-Billing-API (nur mit eigenem Token)
-  - für btw und den Verbrauchsbericht der **lokale Chat-Speicher von VS Code**
+  - für btw, Prüfen und den Verbrauchsbericht der **lokale Chat-Speicher von VS Code**
 - **Was gespeichert wird (nur lokal):** der Verlauf deines Kontingents, die aktive Zeit pro Repository und Branch und für den Verbrauchsbericht Session-ID, ein kurzer Titel (max. 60 Zeichen), Modell, Datum und Menge für 90 Tage. **Nie Prompts oder Antworten.**
 - **Keine Telemetrie** und kein eigener Server.
 - **Abschalten:** `contingentWatcher.activity.enabled`, `contingentWatcher.usageReport.enabled` und `contingentWatcher.btw.includeChat`. Der Verlauf lässt sich im Dashboard löschen.

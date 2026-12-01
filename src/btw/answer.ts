@@ -11,11 +11,12 @@ export async function streamBtwAnswer(
   prompt: BtwPrompt,
   onText: (fragment: string) => void,
   token: vscode.CancellationToken,
+  justification = vscode.l10n.t('btw answers a side question about your Copilot session'),
 ): Promise<StreamResult> {
   try {
     const res = await model.sendRequest(
       [vscode.LanguageModelChatMessage.User(prompt.context), vscode.LanguageModelChatMessage.User(prompt.question)],
-      { justification: vscode.l10n.t('btw answers a side question about your Copilot session') },
+      { justification },
       token,
     );
     for await (const fragment of res.text) {

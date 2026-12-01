@@ -10,7 +10,7 @@
 import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
-import { ChatSessionInfo, isWorkingSession, parseChatSessionInfo } from './chatSessionParse';
+import { ChatSessionInfo, isWorkingSession, ParseOptions, parseChatSessionInfo } from './chatSessionParse';
 import { BtwContext, EditorDiagnostic, EditorSnapshot, FileContent, GitChange, GitContext, SessionContext } from './prompt';
 import { hunkStart } from './gitText';
 
@@ -24,8 +24,8 @@ const MAX_SESSION_BYTES = 64 * 1024 * 1024;
 const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
 /** Read at most this many of the newest session files when looking for the working session. */
 const SESSION_CANDIDATES = 8;
-/** /btw (prompt file) turns are side questions, not part of the main conversation. */
-const SKIP = { skipPrefixes: ['/btw'], skipBtw: true, maxTurns: 8, maxChars: 16000, maxCharsPerMessage: 5000 };
+/** /btw and /verify turns are side requests, not part of the main conversation. */
+const SKIP: ParseOptions = { skipPrefixes: ['/btw', '/verify'], skipBtw: true, skipVerify: true, maxTurns: 8, maxChars: 16000, maxCharsPerMessage: 5000 };
 const MAX_DIFF_FILES = 12;
 const MAX_DIFF_CHARS = 6000;
 const TOUCHED_FILES = 3;
@@ -36,6 +36,8 @@ export interface GatherOptions {
   /** Defaults to the `contingentWatcher.btw.includeChat` setting. */
   includeChat?: boolean;
   log?: (message: string) => void;
+  /** Larger limits for the session turns (verification reads the last answer in full). */
+  limits?: Pick<ParseOptions, 'maxTurns' | 'maxChars' | 'maxCharsPerMessage'>;
 }
 
 export interface SessionHeader {
@@ -58,13 +60,14 @@ export async function gatherBtwContext(
   opts: GatherOptions = {},
 ): Promise<{ ctx: BtwContext; modelId?: string }> {
   const log = opts.log ?? (() => undefined);
+  const parse = { ...SKIP, ...opts.limits };
   const includeChat =
     opts.includeChat ?? vscode.workspace.getConfiguration('contingentWatcher').get<boolean>('btw.includeChat', true) !== false;
   const ctx: BtwContext = { files: [] };
   let modelId: string | undefined;
   let touched: string[] = [];
   try {
-    const found = await findWorkingSession(ext, log);
+    const found = await findWorkingSession(ext, log, parse);
     if (found) {
       modelId = found.info.modelId;
       touched = found.info.touchedFiles;
@@ -237,6 +240,7 @@ export async function listChatSessionFiles(ext: vscode.ExtensionContext): Promis
 async function findWorkingSession(
   ext: vscode.ExtensionContext,
   log: (m: string) => void,
+  parse: ParseOptions = SKIP,
 ): Promise<{ file: SessionFile; info: ChatSessionInfo } | undefined> {
   const files = await listChatSessionFiles(ext);
   if (files.length === 0) {
@@ -260,7 +264,7 @@ async function findWorkingSession(
     } catch {
       continue;
     }
-    const info = parseChatSessionInfo(text, SKIP);
+    const info = parseChatSessionInfo(text, parse);
     if (info?.cwd && !inWorkspace(info.cwd)) {
       // Another folder (or a worktree): only if nothing better turns up.
       if (isWorkingSession(info)) {

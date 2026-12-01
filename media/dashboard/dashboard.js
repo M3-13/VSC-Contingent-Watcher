@@ -234,6 +234,8 @@
     aside: S('<path d="M2.5 3.5h7.5v5H6l-2.5 2v-2h-1z"/><path d="M12 6.5h1.5v5.25h-1v1.75l-2.25-1.75H7.5V10.5"/>'),
     commit: S('<circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/>'),
     pause: S('<circle cx="8" cy="8" r="6"/><path d="M6.5 5.75v4.5M9.5 5.75v4.5"/>'),
+    verify: S('<path d="M8 1.75 13 3.75v4c0 3-2.2 5.4-5 6.5-2.8-1.1-5-3.5-5-6.5v-4z"/><path d="M5.75 8.1 7.4 9.75l3-3.25"/>'),
+    grip: S('<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2.2"/>'),
   };
 
   // ---------------------------------------------------------------- streak symbol
@@ -1269,56 +1271,128 @@
     return i === e.length;
   }
 
-  /** Rows for the btw "Auto" list: chosen entries in priority order, then the other available models. */
-  function cheapRows(s) {
-    const list = s.btwCheapModels || [];
-    const avail = s.availableModels || [];
-    const used = new Set();
-    const rows = list.map((entry, index) => {
-      const m =
-        avail.find((a) => a.family.toLowerCase() === entry.toLowerCase()) || avail.find((a) => !used.has(a.family) && matchesCheap(a.family, entry));
-      if (m) {
-        used.add(m.family);
-      }
-      return { entry, index, checked: true, name: m ? m.name : entry, family: m ? m.family : '', free: !!(m && m.free), available: !!m };
-    });
-    for (const a of avail) {
-      if (!used.has(a.family)) {
-        rows.push({ entry: a.family, index: -1, checked: false, name: a.name, family: a.family, free: a.free, available: true });
+  const WEAK_TOKENS = ['mini', 'nano', 'flash', 'haiku', 'lite', 'small'];
+
+  /** Mirrors matchesStrong in src/btw/verify.ts: like matchesCheap, versions refine, smaller variants never match. */
+  function matchesStrong(family, entry) {
+    const tok = (x) => String(x || '').trim().toLowerCase().replace(/^.*\//, '').split(/[-_\s]+/).filter(Boolean);
+    const f = tok(family);
+    const e = tok(entry);
+    if (!e.length || !f.length || f[0] !== e[0] || f.some((x) => WEAK_TOKENS.includes(x) && !e.includes(x))) {
+      return false;
+    }
+    let i = 1;
+    for (let j = 1; j < f.length && i < e.length; j++) {
+      if (f[j] === e[i] || (/^\d/.test(e[i]) && f[j].startsWith(e[i] + '.'))) {
+        i++;
       }
     }
-    return rows;
+    return i === e.length;
   }
 
-  function cheapModelsField(s) {
-    const rows = cheapRows(s);
-    const n = (s.btwCheapModels || []).length;
-    const items = rows
-      .map((r) => {
-        const id = esc(r.entry);
-        const move = r.checked
-          ? `<span class="mmove"><button class="icon-btn mbtn" data-action="moveModel" data-value="${r.index}" data-dir="-1" data-k="pm-up-${id}" title="${t(
-              'moveUp',
-            )}" aria-label="${t('moveUp')}" ${r.index === 0 ? 'disabled' : ''}>${icon.up}</button><button class="icon-btn mbtn" data-action="moveModel" data-value="${
-              r.index
-            }" data-dir="1" data-k="pm-down-${id}" title="${t('moveDown')}" aria-label="${t('moveDown')}" ${r.index === n - 1 ? 'disabled' : ''}>${icon.down}</button></span>`
-          : '';
-        return `<li class="mrow${r.checked ? '' : ' off'}${r.available ? '' : ' missing'}"><label class="mcheck">
-          <input type="checkbox" data-action="toggleModel" data-value="${id}" data-k="pm-${id}" ${r.checked ? 'checked' : ''}>
-          <span class="mname">${esc(r.name)}</span>${r.family && r.family !== r.name ? `<span class="mfam">${esc(r.family)}</span>` : ''}${
-            r.free ? `<span class="badge badge-good">${t('btwFree')}</span>` : ''
-          }${r.available ? '' : `<span class="mfam">${t('btwNotAvailable')}</span>`}</label>${move}</li>`;
+  /** Mirrors modelVersion in src/btw/verify.ts. */
+  function modelVersion(family) {
+    const tk = String(family || '').toLowerCase().split(/[-_\s]+/).find((x) => /^\d+(?:\.\d+)*$/.test(x));
+    if (!tk) {
+      return [];
+    }
+    return /^\d\d$/.test(tk) ? [Number(tk[0]), Number(tk[1])] : tk.split('.').map(Number);
+  }
+
+  function versionCmp(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const d = (a[i] || 0) - (b[i] || 0);
+      if (d) {
+        return d;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * The available model an entry resolves to (mirrors chooseCheapModel /
+   * strongModelFor): exact family first, then the shortest (cheap) or newest
+   * (strong) matching family.
+   */
+  function entryModel(entry, avail, strong) {
+    const e = String(entry).toLowerCase();
+    const exact = avail.find((a) => a.family.toLowerCase() === e);
+    if (exact) {
+      return exact;
+    }
+    const hits = avail.filter((a) => (strong ? matchesStrong : matchesCheap)(a.family, entry));
+    hits.sort((a, b) => (strong ? versionCmp(modelVersion(b.family), modelVersion(a.family)) : 0) || a.family.length - b.family.length);
+    return hits[0];
+  }
+
+  /** Moves list[from] so it ends up at index `to` (0..length-1). */
+  function moveItem(list, from, to) {
+    const out = list.slice();
+    if (from < 0 || from >= out.length || to < 0 || to >= out.length || from === to) {
+      return out;
+    }
+    const [x] = out.splice(from, 1);
+    out.splice(to, 0, x);
+    return out;
+  }
+
+  /** Prefix of the data-k ids per model list setting. */
+  const MODEL_LISTS = { btwCheapModels: { k: 'pm', strong: false }, verifyModels: { k: 'vm', strong: true } };
+
+  /**
+   * An ordered model list setting: only the chosen entries, each with drag
+   * handle, up/down and remove; new entries are added from the available
+   * Copilot models that are not in the list yet (no free text). Entries that
+   * are not available now stay, marked, so they can be removed.
+   */
+  function modelListField(key, label, hint) {
+    const s = model.settings;
+    const conf = MODEL_LISTS[key];
+    const list = s[key] || [];
+    const avail = s.availableModels || [];
+    const used = new Set();
+    const n = list.length;
+    const items = list
+      .map((entry, i) => {
+        const m = entryModel(entry, avail, conf.strong);
+        if (m) {
+          used.add(m.family);
+        }
+        const id = esc(entry);
+        const name = m ? m.name : entry;
+        const btn = (act, dir, k, title, ic, off) =>
+          `<button class="icon-btn mbtn" data-action="${act}" data-list="${key}" data-value="${i}"${dir ? ` data-dir="${dir}"` : ''} data-k="${conf.k}-${k}-${id}" title="${title}" aria-label="${title}" ${
+            off ? 'disabled' : ''
+          }>${ic}</button>`;
+        return `<li class="mrow${m ? '' : ' missing'}" draggable="true" data-list="${key}" data-index="${i}">
+          <span class="mgrip" aria-hidden="true">${icon.grip}</span><span class="mrank" aria-hidden="true">${i + 1}</span>
+          <span class="mlabel"><span class="mname">${esc(name)}</span>${entry.toLowerCase() !== name.toLowerCase() ? `<span class="mfam">${id}</span>` : ''}${
+            m && m.free && !conf.strong ? `<span class="badge badge-good">${t('btwFree')}</span>` : ''
+          }${m ? '' : `<span class="mfam">${t('btwNotAvailable')}</span>`}</span>
+          <span class="mmove">${btn('moveModel', -1, 'up', t('moveUp'), icon.up, i === 0)}${btn('moveModel', 1, 'down', t('moveDown'), icon.down, i === n - 1)}${btn(
+            'removeModel',
+            0,
+            'rm',
+            t('removeModel', name),
+            icon.close,
+            n === 1, // at least one model stays in the list
+          )}</span></li>`;
       })
       .join('');
-    return `<div class="field"><span class="field-label" id="lbl-models">${t('btwCheapModels')}<span class="field-hint"> · ${t(
-      'btwCheapModelsHint',
-    )}</span></span>${items ? `<ul class="mlist" aria-labelledby="lbl-models">${items}</ul>` : ''}${
-      (s.availableModels || []).length ? '' : `<span class="row-hint">${t('btwNoModels')}</span>`
-    }</div>`;
+    const addable = avail.filter((a) => !used.has(a.family) && !list.some((e) => e.toLowerCase() === a.family.toLowerCase()));
+    const add = avail.length
+      ? `<select class="sel mselect" data-list="${key}" data-k="${conf.k}-add" aria-label="${t('addModelTo', label)}" ${addable.length ? '' : 'disabled'}>
+          <option value="">${t(addable.length ? 'addModel' : 'allModelsAdded')}</option>${addable
+            .map((a) => `<option value="${esc(a.family)}">${esc(a.name)}${a.free && !conf.strong ? ` · ${t('btwFree')}` : ''}</option>`)
+            .join('')}</select>`
+      : `<span class="row-hint">${t('btwNoModels')}</span>`;
+    return `<div class="field"><span class="field-label" id="lbl-${conf.k}">${label}<span class="field-hint"> · ${hint}</span></span>${
+      items ? `<ol class="mlist" aria-labelledby="lbl-${conf.k}">${items}</ol>` : ''
+    }${add}</div>`;
   }
 
-  function group(iconSvg, title, body, note = '', side = '') {
-    return `<section class="card group"><div class="group-top"><h2 class="group-h">${iconSvg}<span>${title}</span></h2>${
+  function group(iconSvg, title, body, note = '', side = '', id = '') {
+    return `<section class="card group"${id ? ` id="${id}" tabindex="-1"` : ''}><div class="group-top"><h2 class="group-h">${iconSvg}<span>${title}</span></h2>${
       note ? `<span class="group-note">${note}</span>` : ''
     }${side}</div>${body}</section>`;
   }
@@ -1522,11 +1596,7 @@
         ],
         'lbl-btwmodel',
       )}<span class="row-hint">${t(auto ? 'btwModelAutoHint' : 'btwModelChatHint')}</span></div>
-      ${
-        auto
-          ? cheapModelsField(s)
-          : ''
-      }
+      ${auto ? modelListField('btwCheapModels', t('btwCheapModels'), t('btwCheapModelsHint')) : ''}
       <div class="field"><span class="field-label" id="lbl-btwopen">${t('btwOpenIn')}</span>${segmented(
         'btwOpenIn',
         s.btwOpenIn === 'window' || s.btwOpenIn === 'inline' ? s.btwOpenIn : 'side',
@@ -1539,9 +1609,23 @@
       )}</div>
       ${row('btwIncludeChat', s.btwIncludeChat, t('btwIncludeChat'))}
       <div class="btn-row"><button class="btn secondary small" data-cmd="btw" data-k="set-btw">${icon.aside}${t('askBtw')}</button></div>`,
+      '',
+      '',
+      'grp-btw',
     );
 
-    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${btw}${account}</div>`;
+    const verify = group(
+      icon.verify,
+      t('verifyGroup'),
+      `<p class="row-hint">${withCode('verifyText', '/verify')}</p>
+      ${modelListField('verifyModels', t('verifyModels'), t('btwCheapModelsHint'))}
+      <div class="btn-row"><button class="btn secondary small" data-cmd="verify" data-k="set-verify">${icon.verify}${t('verifyLast')}</button></div>`,
+      '',
+      '',
+      'grp-verify',
+    );
+
+    return `<div class="grid">${display}${appearance}${budget}${warnings}${copilot}${btw}${verify}${account}</div>`;
   }
 
   // ---------------------------------------------------------------- accent
@@ -1962,21 +2046,31 @@
         addingThreshold = true;
         render();
         break;
-      case 'toggleModel': {
-        const v = el.getAttribute('data-value') || '';
-        const list = model.settings.btwCheapModels || [];
-        setSetting('btwCheapModels', list.includes(v) ? list.filter((x) => x !== v) : list.concat(v));
-        focusKey(`pm-${v}`);
-        break;
-      }
       case 'moveModel': {
+        const key = el.getAttribute('data-list') || '';
         const i = Number(el.getAttribute('data-value'));
         const j = i + Number(el.getAttribute('data-dir'));
-        const list = (model.settings.btwCheapModels || []).slice();
+        const list = (MODEL_LISTS[key] && model.settings[key]) || [];
         if (i >= 0 && j >= 0 && i < list.length && j < list.length) {
-          [list[i], list[j]] = [list[j], list[i]];
-          setSetting('btwCheapModels', list);
-          focusKey(`pm-${j < i ? 'up' : 'down'}-${list[j]}`);
+          const next = moveItem(list, i, j);
+          setSetting(key, next);
+          // Keep focus on the moved entry's arrow (or the other one at the edge).
+          const dir = j < i ? 'up' : 'down';
+          const edge = (dir === 'up' && j === 0) || (dir === 'down' && j === next.length - 1);
+          focusKey(`${MODEL_LISTS[key].k}-${edge ? (dir === 'up' ? 'down' : 'up') : dir}-${next[j]}`);
+        }
+        break;
+      }
+      case 'removeModel': {
+        const key = el.getAttribute('data-list') || '';
+        const i = Number(el.getAttribute('data-value'));
+        const list = (MODEL_LISTS[key] && model.settings[key]) || [];
+        if (i >= 0 && i < list.length) {
+          const next = list.filter((_, x) => x !== i);
+          setSetting(key, next);
+          // Focus the next row's remove button, else the "add" picker.
+          const after = next[Math.min(i, next.length - 1)];
+          focusKey(after !== undefined ? `${MODEL_LISTS[key].k}-rm-${after}` : `${MODEL_LISTS[key].k}-add`);
         }
         break;
       }
@@ -2043,6 +2137,16 @@
 
   app.addEventListener('change', (ev) => {
     const el = /** @type {HTMLInputElement} */ (ev.target);
+    const listKey = el.classList && el.classList.contains('mselect') ? el.getAttribute('data-list') || '' : '';
+    if (listKey && MODEL_LISTS[listKey]) {
+      const v = el.value;
+      const list = model.settings[listKey] || [];
+      if (v && !list.some((x) => x.toLowerCase() === v.toLowerCase())) {
+        setSetting(listKey, list.concat(v));
+        focusKey(`${MODEL_LISTS[listKey].k}-add`);
+      }
+      return;
+    }
     const colorKey = el.getAttribute && el.getAttribute('data-color');
     if (colorKey && HEX.test(el.value)) {
       setSetting(colorKey, el.value.toLowerCase());
@@ -2141,10 +2245,96 @@
     true,
   );
 
+  // ---------------------------------------------------------------- model lists: drag & drop
+
+  /** @type {{ key: string, from: number } | null} */
+  let drag = null;
+  /** A "show" request that arrived before the first model. */
+  let pendingShow = null;
+
+  function clearDropMarks() {
+    app.querySelectorAll('.mrow.drop-before, .mrow.drop-after, .mrow.dragging').forEach((r) => r.classList.remove('drop-before', 'drop-after', 'dragging'));
+  }
+
+  /** The row under the pointer and whether the drop goes after it. */
+  function dropTarget(ev) {
+    const row = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest && /** @type {HTMLElement} */ (ev.target).closest('.mrow'));
+    if (!drag || !row || row.getAttribute('data-list') !== drag.key) {
+      return null;
+    }
+    const r = row.getBoundingClientRect();
+    return { row, index: Number(row.getAttribute('data-index')), after: ev.clientY > r.top + r.height / 2 };
+  }
+
+  app.addEventListener('dragstart', (ev) => {
+    const row = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest && /** @type {HTMLElement} */ (ev.target).closest('.mrow[draggable]'));
+    if (!row) {
+      return;
+    }
+    drag = { key: row.getAttribute('data-list') || '', from: Number(row.getAttribute('data-index')) };
+    row.classList.add('dragging');
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = 'move';
+      ev.dataTransfer.setData('text/plain', String(drag.from));
+    }
+  });
+  app.addEventListener('dragover', (ev) => {
+    const tgt = dropTarget(ev);
+    if (!tgt) {
+      return;
+    }
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'move';
+    }
+    app.querySelectorAll('.mrow.drop-before, .mrow.drop-after').forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+    tgt.row.classList.add(tgt.after ? 'drop-after' : 'drop-before');
+  });
+  app.addEventListener('drop', (ev) => {
+    const tgt = dropTarget(ev);
+    if (!tgt || !drag) {
+      return;
+    }
+    ev.preventDefault();
+    const { key, from } = drag;
+    drag = null;
+    clearDropMarks();
+    let to = tgt.index + (tgt.after ? 1 : 0);
+    if (from < to) {
+      to--;
+    }
+    const list = model.settings[key] || [];
+    if (to !== from && to >= 0 && to < list.length) {
+      setSetting(key, moveItem(list, from, to));
+    }
+  });
+  app.addEventListener('dragend', () => {
+    drag = null;
+    clearDropMarks();
+  });
+
+  /** Shows a settings section (e.g. the verify list), asked for by the extension. */
+  function showSection(tab, section) {
+    selectTab(tab, false);
+    const el = /** @type {HTMLElement | null} */ (document.getElementById(`grp-${section}`));
+    if (el) {
+      el.scrollIntoView({ block: 'start' });
+      el.focus({ preventScroll: true });
+    }
+  }
+
   window.addEventListener('message', (ev) => {
     const msg = ev.data;
     if (msg && msg.type === 'shown') {
       forceCrispRepaint();
+      return;
+    }
+    if (msg && msg.type === 'show' && TABS.includes(msg.tab)) {
+      if (model) {
+        showSection(msg.tab, msg.section);
+      } else {
+        pendingShow = msg;
+      }
       return;
     }
     if (msg && msg.type === 'model' && msg.model) {
@@ -2170,6 +2360,11 @@
       nfCache.clear();
       render();
       persist();
+      if (pendingShow) {
+        const show = pendingShow;
+        pendingShow = null;
+        showSection(show.tab, show.section);
+      }
     }
   });
 

@@ -25,7 +25,8 @@ import { expectedSurplus } from './core/surplus';
 import { BtwService } from './btw/service';
 import { btwModeOf, cheapModelsOf, cleanModelList, isIncludedModel, openInOf } from './btw/settings';
 import { migrateBtwSettings } from './btw/migrate';
-import { registerBtwTool } from './btw/tool';
+import { registerBtwTool, registerVerifyTool } from './btw/tool';
+import { verifyModelsOf } from './btw/verify';
 import { UsageReport } from './usageReport';
 import { usageDelta } from './core/usage';
 
@@ -59,6 +60,7 @@ const SETTING_KEYS: Partial<Record<DashboardSettingKey, string>> = {
   btwCheapModels: 'btw.cheapModels',
   btwOpenIn: 'btw.openIn',
   btwIncludeChat: 'btw.includeChat',
+  verifyModels: 'verify.models',
 };
 
 
@@ -343,6 +345,7 @@ class Controller implements vscode.Disposable {
         btwCheapModels: cheapModelsOf(own.get<unknown>('btw.cheapModels')),
         btwOpenIn: openInOf(own.get<string>('btw.openIn')),
         btwIncludeChat: own.get<boolean>('btw.includeChat', true) !== false,
+        verifyModels: verifyModelsOf(own.get<unknown>('verify.models')),
         availableModels: this.availableModels,
         unit: (['credits', 'requests'] as const).find((u) => u === own.get<string>('unit')) ?? 'auto',
         accent: this.cfg.accent,
@@ -511,6 +514,8 @@ class Controller implements vscode.Disposable {
         return this.copilot.snooze();
       case 'btw':
         return vscode.commands.executeCommand('contingentWatcher.btw');
+      case 'verify':
+        return vscode.commands.executeCommand('contingentWatcher.verify');
       case 'openWalkthrough':
         return vscode.commands.executeCommand('workbench.action.openWalkthrough', `${this.context.extension.id}#${WALKTHROUGH}`, false);
     }
@@ -559,7 +564,7 @@ class Controller implements vscode.Disposable {
       v = openInOf(value);
     } else if (key === 'btwIncludeChat') {
       v = value === true;
-    } else if (key === 'btwCheapModels') {
+    } else if (key === 'btwCheapModels' || key === 'verifyModels') {
       v = cleanModelList(value) ?? [];
     } else if (key === 'thresholds') {
       v = Array.isArray(value)
@@ -587,7 +592,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel('Copilot Contingent', { log: true });
   const ctl = new Controller(context, state, log);
   const openDashboard = () => vscode.commands.executeCommand(`${DashboardViewProvider.viewId}.focus`);
-  const btw = new BtwService(context, log);
+  const btw = new BtwService(context, log, (section) => ctl.dashboard.show('settings', section));
   void migrateBtwSettings(log);
 
   context.subscriptions.push(
@@ -602,6 +607,10 @@ export function activate(context: vscode.ExtensionContext): void {
     // (skills/btw/SKILL.md) and the session watcher (Local and Copilot harness sessions).
     btw,
     registerBtwTool(btw, log),
+    // Verify: the last chat answer (or a btw answer) checked by a stronger model,
+    // shown in the btw window. /verify reaches it like /btw: tool + session watcher.
+    registerVerifyTool(btw, log),
+    vscode.commands.registerCommand('contingentWatcher.verify', () => btw.verifyFromChat('', 'command')),
     vscode.commands.registerCommand('contingentWatcher.btw', () => btw.openShortcut()),
     vscode.commands.registerCommand('contingentWatcher.btwInline', () => btw.openInline()),
     vscode.commands.registerCommand('contingentWatcher.btwInlineAsk', (reply?: vscode.CommentReply) => btw.inline.reply(reply)),

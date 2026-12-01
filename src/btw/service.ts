@@ -2,10 +2,11 @@
  * Entry point for btw: routes the shortcut, the inline command, the #btw tool
  * and /btw detected in the chat session to the btw window or the inline popup
  * (per `contingentWatcher.btw.openIn`), and de-duplicates /btw that arrives
- * through both the tool and the session watcher.
+ * through both the tool and the session watcher. /verify (tool, watcher,
+ * command) is routed the same way, always to the btw window.
  */
 import * as vscode from 'vscode';
-import { BtwWindow } from './btwWindow';
+import { BtwWindow, ShowModelSettings } from './btwWindow';
 import { BtwDeduper } from './detect';
 import { BtwInline } from './inline';
 import { BtwSessionWatcher } from './sessionWatch';
@@ -16,14 +17,21 @@ export class BtwService implements vscode.Disposable {
   readonly inline: BtwInline;
   readonly watcher: BtwSessionWatcher;
   private readonly dedupe = new BtwDeduper();
+  private readonly verifyDedupe = new BtwDeduper();
 
   constructor(
     ext: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
+    showModelSettings?: ShowModelSettings,
   ) {
-    this.window = new BtwWindow(ext, log);
+    this.window = new BtwWindow(ext, log, showModelSettings);
     this.inline = new BtwInline(ext, log);
-    this.watcher = new BtwSessionWatcher(ext, log, (q) => void this.askFromChat(q, 'session'));
+    this.watcher = new BtwSessionWatcher(
+      ext,
+      log,
+      (q) => void this.askFromChat(q, 'session'),
+      (focus) => void this.verifyFromChat(focus, 'session'),
+    );
   }
 
   private openIn() {
@@ -56,6 +64,19 @@ export class BtwService implements vscode.Disposable {
       return true;
     }
     await this.window.askFromChat(question);
+    return true;
+  }
+
+  /**
+   * Verify the last chat answer with a stronger model (/verify tool or session
+   * watcher, or the command). Returns false if deduplicated.
+   */
+  async verifyFromChat(focus: string, source: 'tool' | 'session' | 'command'): Promise<boolean> {
+    if (source !== 'command' && !this.verifyDedupe.shouldRun(`verify ${focus}`, Date.now())) {
+      this.log.info(`verify: deduped (${source})`);
+      return false;
+    }
+    await this.window.verifyFromChat(focus);
     return true;
   }
 

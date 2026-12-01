@@ -76,5 +76,9 @@
   "cfg.activityPaused": "Aktivitätsaufzeichnung vorübergehend pausieren (solange pausiert, werden weder Zeit noch Verbrauch aufgezeichnet). Auch über **Aktivitätsaufzeichnung pausieren/fortsetzen**.",
   "cfg.holidays": "Gesetzliche Feiertage, die als freie Tage zählen: Das Kontingent wird nicht auf sie verteilt (Tagesbudget, Tempo, Prognose und Serie). Wird für jedes Jahr berechnet, ohne Netzwerkzugriff.",
   "cfg.holidays.none": "Keine Feiertage",
-  "cfg.holidays.AT": "Österreich (Neujahr, Ostermontag, Christi Himmelfahrt, … Stefanitag)"
+  "cfg.holidays.AT": "Österreich (Neujahr, Ostermontag, Christi Himmelfahrt, … Stefanitag)",
+  "cmd.verify": "Letzte Chat-Antwort mit stärkerem Modell prüfen",
+  "cfg.verifyModels": "Starke Modellfamilien für **Prüfen** (`/verify` im Chat, die Schaltfläche *Prüfen* im btw-Fenster), stärkstes zuerst; das erste verfügbare prüft die Antwort. Präfix-Vergleich: `claude-opus` passt auch auf `claude-opus-4.5`; kleinere Varianten (mini, flash, haiku) passen nur, wenn sie genannt sind. Ist keines verfügbar, prüft das Modell des Chats. Stärkere Modelle verbrauchen mehr AI-Credits.",
+  "tool.verify.displayName": "Mit stärkerem Modell prüfen",
+  "tool.verify.userDescription": "Lässt die letzte Antwort dieses Chats von einem stärkeren Modell prüfen, Ergebnis im btw-Fenster"
 }

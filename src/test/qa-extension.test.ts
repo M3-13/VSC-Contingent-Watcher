@@ -733,9 +733,234 @@ test('btw window: init, ask (answered or explained, never stuck), copy, close re
   assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
 });
 
+// ------------------------------------------------------------------ verify: /verify, tool, command, btw window
+
+/** The working session: a request with an answer that did some work. */
+const WORK = {
+  requests: [
+    mainReq('Fix the login bug', { response: [{ value: 'Fixed the null check in auth.ts.' }, { kind: 'toolInvocationSerialized', toolId: 'runInTerminal', invocationMessage: 'npm test' }] }),
+  ],
+};
+const lastLm = (b: Boot) => b.env.lmRequests.at(-1)!;
+const lmText = (r: { messages: any[] }) => r.messages.map((x: any) => x.content).join('\n');
+
+async function readyPanel(b: Boot): Promise<any> {
+  await waitFor(() => b.env.webviewPanels.length > 0);
+  const panel = b.env.webviewPanels.at(-1);
+  if (!panel.webview.posted.some((m: any) => m.type === 'init')) {
+    panel.webview.send({ type: 'ready' });
+    await tick();
+  }
+  return panel;
+}
+
+test('verify tool (#verify): declared, confirmation names the strong model and AI credits, verifies the last chat answer', async (t) => {
+  const b = await boot(t, { models: ['claude-sonnet-4.5', 'claude-opus-4.5', 'gpt-5-mini'] });
+  writeSession(b, 'main.json', WORK, Date.now() - 60_000);
+  const decl = PKG.contributes.languageModelTools.find((x: any) => x.name === 'contingent_verify');
+  assert.ok(decl, 'tool declared');
+  assert.equal(decl.toolReferenceName, 'verify');
+  assert.equal(decl.inputSchema.required, undefined, 'focus is optional');
+  assert.ok(decl.inputSchema.properties.focus);
+  assert.match(decl.modelDescription, /\/verify/);
+  const tool = b.env.tools.get('contingent_verify');
+  assert.ok(tool, 'tool registered');
+  const prep = await tool.prepareInvocation({ input: { focus: 'null handling' } }, {});
+  assert.equal(prep.confirmationMessages.title, 'Verify the last answer with a stronger model?');
+  const msg = prep.confirmationMessages.message.value;
+  assert.match(msg, /with claude-opus-4\.5/, 'model named before it runs');
+  assert.match(msg, /AI credits/);
+  assert.match(msg, /Focus: null handling/);
+  assert.doesNotMatch(`${prep.invocationMessage} ${prep.confirmationMessages.title} ${msg}`, /premium|request/i);
+  // Invoke: the window opens without focus and verifies the last answer with the strong model.
+  const res = await tool.invoke({ input: { focus: '/verify null handling' } }, {});
+  assert.match(res.content[0].value, /btw window/);
+  assert.match(res.content[0].value, /Do not verify it yourself/);
+  const panel = await readyPanel(b);
+  assert.equal(panel.showOptions.preserveFocus, true);
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  const card = lastCard(panel);
+  assert.equal(card.kind, 'verify');
+  assert.equal(card.question, 'Fix the login bug');
+  assert.match(card.checked, /Fixed the null check in auth\.ts\./);
+  assert.match(card.checked, /npm test/, 'agent actions are part of the verified answer');
+  assert.equal(card.focus, 'null handling');
+  assert.equal(card.model, 'claude-opus-4.5');
+  assert.equal(card.note, undefined);
+  assert.equal(card.answer, 'ok');
+  assert.equal(lastLm(b).model, 'claude-opus-4.5');
+  const sent = lmText(lastLm(b));
+  assert.match(sent, /Verify it critically/);
+  assert.match(sent, /<btw_verify_answer>\nFixed the null check/);
+  assert.match(sent, /especially wants this checked: null handling/);
+  assert.match(sent, /in English\.$/);
+  assert.ok(b.env.logs.some((l) => /verify: asking claude-opus-4\.5/.test(l)));
+  assert.ok(!b.env.executed.some((e) => /chat\.(open|new)/i.test(e.id)), 'no chat session opened');
+});
+
+test('verify: /verify typed in the chat is detected (Local and Copilot harness) and deduplicated with the tool', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
+  const prev = process.env.COPILOT_HOME;
+  process.env.COPILOT_HOME = home;
+  t.after(() => {
+    process.env.COPILOT_HOME = prev;
+    if (prev === undefined) {
+      delete process.env.COPILOT_HOME;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const b = await boot(t, { models: ['claude-sonnet-4.5', 'gpt-5.1'], config: { 'contingentWatcher.verify.models': ['gpt-5', 'claude-opus'] } });
+  // Local harness: a new /verify in the session file.
+  writeSession(b, 'main.json', { requests: [...WORK.requests, mainReq('/verify')] });
+  fireSession(b, 'main.json');
+  const panel = await readyPanel(b);
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).kind, 'verify');
+  assert.equal(lastCard(panel).question, 'Fix the login bug', 'the answer before /verify');
+  assert.equal(lastLm(b).model, 'gpt-5.1', 'first available from the verify list');
+  assert.ok(b.env.logs.some((l) => /detected \/verify in session main\.json/.test(l)));
+  // The same /verify via the tool right after: deduplicated.
+  const n = b.env.lmRequests.length;
+  await b.env.tools.get('contingent_verify').invoke({ input: {} }, {});
+  await sleep(50);
+  assert.equal(b.env.lmRequests.length, n, 'no second verification');
+  assert.ok(b.env.logs.some((l) => /verify: deduped \(tool\)/.test(l)));
+
+  // Copilot harness: /verify with a focus in events.jsonl.
+  const file = path.join(home, 'session-state', 's-1', 'events.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const ev = (type: string, data: object) => JSON.stringify({ type, data, id: Math.random().toString(36), parentId: null, timestamp: new Date().toISOString() });
+  const text =
+    [
+      ev('session.start', { sessionId: 's-1', selectedModel: 'claude-sonnet-4.5' }),
+      ev('user.message', { content: 'Add a cache' }),
+      ev('assistant.message', { content: 'Added an LRU cache in cache.ts.' }),
+      ev('user.message', { content: '/verify eviction order' }),
+    ].join('\n') + '\n';
+  fs.writeFileSync(file, text);
+  b.env.files.set(file, { data: text, mtime: Date.now() + 1000 });
+  for (const w of b.env.fsWatchers) {
+    w.change.fire(b.env.vscode.Uri.file(file));
+  }
+  await waitFor(() => lastCard(panel)?.focus === 'eviction order' && lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).question, 'Add a cache');
+  assert.match(lastCard(panel).checked, /LRU cache/);
+  assert.ok(b.env.logs.some((l) => /detected \/verify in session s-1\/events\.jsonl/.test(l)));
+});
+
+test('verify: no strong model → the chat model checks and the card says so; nothing at all → explained error', async (t) => {
+  const b = await boot(t, { models: ['gpt-5-mini', 'claude-sonnet-4'], config: { 'contingentWatcher.verify.models': ['claude-opus'] } });
+  writeSession(b, 'main.json', { requests: [mainReq('Fix the login bug', { modelId: 'copilot/claude-sonnet-4' })] }, Date.now() - 60_000);
+  // Confirmation says the chat's model is used.
+  const prep = await b.env.tools.get('contingent_verify').prepareInvocation({ input: {} }, {});
+  assert.match(prep.confirmationMessages.message.value, /chat's model/);
+  await b.env.commands.get('contingentWatcher.verify')!();
+  const panel = await readyPanel(b);
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  assert.equal(lastCard(panel).model, 'claude-sonnet-4');
+  assert.match(lastCard(panel).note, /chat's model checked this answer/);
+  assert.equal(lastLm(b).model, 'claude-sonnet-4');
+
+  // No strong model and the chat's model is unknown: error with a way to the verify list.
+  writeSession(b, 'main.json', { requests: [mainReq('Fix the login bug', { modelId: 'copilot/o9' })] });
+  const n = b.env.lmRequests.length;
+  await b.env.commands.get('contingentWatcher.verify')!();
+  await waitFor(() => lastCard(panel)?.status === 'error');
+  assert.equal(b.env.lmRequests.length, n, 'nothing sent');
+  assert.equal(lastCard(panel).fix, 'verifyModels');
+  assert.match(lastCard(panel).error, /None of the models in your verify list is available.*Available model families: claude-sonnet-4, gpt-5-mini/);
+  // "Open settings" in that card leads to the verify list in the dashboard.
+  const dash = b.dashboard();
+  panel.webview.send({ type: 'openSettings' });
+  await waitFor(() => dash.view.webview.posted.some((m: any) => m.type === 'show'));
+  assert.ok(b.env.executed.some((e) => e.id === 'contingentWatcher.dashboard.focus'));
+  assert.deepEqual(dash.view.webview.posted.find((m: any) => m.type === 'show'), { type: 'show', tab: 'settings', section: 'verify' });
+
+  // No chat answer to verify.
+  b.env.files.delete(`${SESSIONS}/main.json`);
+  await b.env.commands.get('contingentWatcher.verify')!();
+  await waitFor(() => lastCard(panel)?.status === 'error' && /No answer to verify/.test(lastCard(panel).error));
+  assert.equal(lastCard(panel).kind, 'verify');
+});
+
+test('verify: no Copilot models at all → error card, never stuck', async (t) => {
+  const b = await boot(t);
+  writeSession(b, 'main.json', WORK, Date.now() - 60_000);
+  await b.env.commands.get('contingentWatcher.verify')!();
+  const panel = await readyPanel(b);
+  await waitFor(() => lastCard(panel)?.status === 'error');
+  assert.match(lastCard(panel).error, /No Copilot chat models are available/);
+  assert.equal(b.env.lmRequests.length, 0);
+});
+
+test('btw window: "Verify" on a finished answer checks that question and answer with the strong model', async (t) => {
+  const b = await boot(t, { models: ['gpt-5-mini', 'claude-opus-4.5'], config: { 'contingentWatcher.btw.model': 'auto' } });
+  await b.env.commands.get('contingentWatcher.btw')!();
+  await windowAsk(b, 'what does parse() return?');
+  const panel = b.env.webviewPanels[0];
+  await waitFor(() => lastCard(panel)?.status === 'done');
+  const answered = lastCard(panel);
+  assert.equal(answered.model, 'gpt-5-mini');
+  assert.equal(answered.kind, undefined, 'a normal answer');
+  // Verify it.
+  panel.webview.send({ type: 'verify' });
+  await waitFor(() => lastCard(panel)?.kind === 'verify' && lastCard(panel)?.status === 'done');
+  const v = lastCard(panel);
+  assert.notEqual(v.id, answered.id);
+  assert.equal(v.question, 'what does parse() return?');
+  assert.equal(v.checked, 'ok', 'the btw answer is the checked answer');
+  assert.equal(v.model, 'claude-opus-4.5');
+  assert.equal(lastLm(b).model, 'claude-opus-4.5');
+  assert.match(lmText(lastLm(b)), /<btw_verify_question>\nwhat does parse\(\) return\?/);
+  // A verification itself can't be verified again (no-op).
+  const n = b.env.lmRequests.length;
+  panel.webview.send({ type: 'verify' });
+  await sleep(50);
+  assert.equal(b.env.lmRequests.length, n);
+  // Window strings for the action.
+  const init = panel.webview.posted.find((m: any) => m.type === 'init');
+  assert.equal(init.strings.verify, 'Verify');
+  assert.match(init.strings.verifyHint, /AI credits/);
+});
+
+test('btw window: "Models for Auto…" switches to Auto and opens the list in the dashboard (no checklist quick pick)', async (t) => {
+  const b = await boot(t, { models: ['gpt-5-mini'] });
+  const dash = b.dashboard();
+  await b.env.commands.get('contingentWatcher.btw')!();
+  const panel = await readyPanel(b);
+  let picks = 0;
+  b.env.quickPickAnswer = (items: any[], opts: any) => {
+    picks++;
+    assert.notEqual(opts?.canPickMany, true, 'no multi-select');
+    return items.find((i: any) => i.action === 'cheap');
+  };
+  panel.webview.send({ type: 'chooseModel' });
+  await waitFor(() => dash.view.webview.posted.some((m: any) => m.type === 'show'));
+  assert.equal(picks, 1);
+  assert.deepEqual(dash.view.webview.posted.find((m: any) => m.type === 'show'), { type: 'show', tab: 'settings', section: 'btw' });
+  // The list is used (and shown) in Auto mode only: choosing it switches btw to Auto.
+  assert.equal(cfg(b, 'btw.model'), 'auto');
+});
+
+test('verify: /verify skill is contributed, named like its folder and only runs on /verify', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'skills', 'verify', 'SKILL.md'), 'utf8');
+  const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+  assert.match(front, /^name: verify$/m, 'name matches the folder');
+  assert.match(front, /^description: .{20,1024}$/m);
+  assert.match(front, /^disable-model-invocation: true$/m);
+  assert.doesNotMatch(front, /^(context|model|tools):/m);
+  assert.match(text, /contingent_verify/);
+  assert.match(text, /focus/);
+  assert.match(text, /continue/i);
+  const cmd = PKG.contributes.commands.find((c: any) => c.command === 'contingentWatcher.verify');
+  assert.ok(cmd);
+  assert.ok(!PKG.contributes.keybindings.some((k: any) => k.command === 'contingentWatcher.verify'), 'no keybinding');
+  assert.deepEqual(PKG.contributes.configuration.properties['contingentWatcher.verify.models'].default, ['claude-opus', 'gpt-5', 'claude-sonnet', 'gemini-pro']);
+});
+
 test('btw: /btw skill is contributed and shipped (Copilot and Local harness)', () => {
   assert.equal(PKG.contributes.chatPromptFiles, undefined, 'prompt files only run in the deprecated Local harness');
-  assert.deepEqual(PKG.contributes.chatSkills, [{ path: './skills/btw/SKILL.md' }]);
+  assert.deepEqual(PKG.contributes.chatSkills, [{ path: './skills/btw/SKILL.md' }, { path: './skills/verify/SKILL.md' }]);
   const text = fs.readFileSync(path.join(ROOT, 'skills', 'btw', 'SKILL.md'), 'utf8');
   const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
   assert.match(front, /^name: btw$/m, 'name matches the folder');
@@ -1035,6 +1260,8 @@ test('dashboard: every setSetting key writes the right configuration key and val
     ['btwOpenIn', 'window', 'contingentWatcher.btw.openIn', 'window'],
     ['btwOpenIn', 'tab', 'contingentWatcher.btw.openIn', 'side'],
     ['btwIncludeChat', false, 'contingentWatcher.btw.includeChat', false],
+    ['verifyModels', ['claude-opus', ' gpt-5 ', 'claude-opus', 3], 'contingentWatcher.verify.models', ['claude-opus', 'gpt-5']],
+    ['verifyModels', 'claude-opus', 'contingentWatcher.verify.models', []],
     ['copilotCompletions', false, 'github.copilot.enable', { '*': false }],
     ['copilotNextEdit', false, 'github.copilot.nextEditSuggestions.enabled', false],
   ];
@@ -1115,7 +1342,7 @@ test('dashboard: every DashboardCommand is handled', async (t) => {
   b.env.notificationAnswer = (n) => (n.message.includes('Clear the recorded activity') ? 'Clear' : undefined);
   const src = fs.readFileSync(path.join(ROOT, 'src', 'core', 'dashboardModel.ts'), 'utf8');
   const commands = [...src.split('export type DashboardCommand')[1].split(';')[0].matchAll(/'(\w+)'/g)].map((x) => x[1]);
-  assert.equal(commands.length, 15);
+  assert.equal(commands.length, 16);
   const expectations: Record<string, () => void> = {
     refresh: () => assert.ok(b.fetchCalls.length >= 2),
     signIn: () => undefined,
@@ -1135,6 +1362,7 @@ test('dashboard: every DashboardCommand is handled', async (t) => {
     clearBillingToken: () => assert.equal(dash.model().models.state, 'notConfigured'),
     clearActivity: () => assert.ok(b.env.notifications.some((n) => /Clear the recorded activity/.test(n.message))),
     btw: () => assert.ok(b.env.webviewPanels.some((p: any) => p.viewType === 'contingentWatcher.btw')),
+    verify: () => assert.ok(b.env.executed.some((e) => e.id === 'contingentWatcher.verify')),
     snoozeCompletions: () => undefined,
   };
   for (const c of commands) {
