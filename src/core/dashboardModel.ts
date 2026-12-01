@@ -222,6 +222,8 @@ export interface DashboardModel {
     availableModels: { family: string; name: string; free: boolean }[];
     /** btw may read the current chat session. */
     btwIncludeChat: boolean;
+    /** Strong model families for "Verify", strongest first (prefix match; smaller variants excluded). */
+    verifyModels: string[];
   };
 }
 
@@ -241,6 +243,7 @@ export type DashboardCommand =
   | 'clearBillingToken'
   | 'clearActivity'
   | 'btw'
+  | 'verify'
   | 'snoozeCompletions';
 
 /** Settings the webview may change directly. */
@@ -272,11 +275,16 @@ export type DashboardSettingKey =
   | 'btwModel'
   | 'btwCheapModels'
   | 'btwOpenIn'
-  | 'btwIncludeChat';
+  | 'btwIncludeChat'
+  | 'verifyModels';
 
 export type WebviewMessage =
   | { type: 'ready' }
   | { type: 'command'; command: DashboardCommand }
   | { type: 'setSetting'; key: DashboardSettingKey; value: unknown };
 
-export type ExtensionMessage = { type: 'model'; model: DashboardModel } | { type: 'shown' };
+export type ExtensionMessage =
+  | { type: 'model'; model: DashboardModel }
+  | { type: 'shown' }
+  /** Switch to a tab and scroll to a section (e.g. from the btw window's model menu). */
+  | { type: 'show'; tab: 'settings'; section?: 'btw' | 'verify' };

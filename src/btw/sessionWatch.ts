@@ -1,13 +1,14 @@
 /**
- * Model-independent route for /btw typed in the Copilot chat: watches the local
- * chat session storage (VS Code's own for the Local harness, the Copilot
- * harness' event logs) and reports NEW /btw requests (typed, as skill or as
- * the old prompt file). Works in every chat mode, even when the model does not call
- * the #btw tool. Requests that existed before VS Code started are ignored.
+ * Model-independent route for /btw and /verify typed in the Copilot chat:
+ * watches the local chat session storage (VS Code's own for the Local harness,
+ * the Copilot harness' event logs) and reports NEW /btw and /verify requests
+ * (typed, as skill or as the old prompt file). Works in every chat mode, even
+ * when the model does not call the #btw / #verify tool. Requests that existed
+ * before VS Code started are ignored.
  */
 import { promises as fs } from 'fs';
 import * as vscode from 'vscode';
-import { btwRequests, parseSessionObject } from './chatSessionParse';
+import { btwRequests, parseSessionObject, verifyRequests } from './chatSessionParse';
 import { copilotSessionRoot, listChatSessionFiles, sessionDirs } from './context';
 import { BtwRequestTracker } from './detect';
 
@@ -28,6 +29,7 @@ const RECENT_MS = 5 * 60 * 1000;
 
 export class BtwSessionWatcher implements vscode.Disposable {
   private readonly tracker = new BtwRequestTracker(Date.now());
+  private readonly verifyTracker = new BtwRequestTracker(Date.now());
   private readonly mtimes = new Map<string, number>();
   private readonly offsets = new Map<string, number>();
   private readonly pending = new Map<string, NodeJS.Timeout>();
@@ -40,6 +42,8 @@ export class BtwSessionWatcher implements vscode.Disposable {
     private readonly ext: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
     private readonly onQuestion: (question: string, session: string) => void,
+    /** A new /verify request; `focus` is the text after /verify ('' if none). */
+    private readonly onVerify: (focus: string, session: string) => void = () => undefined,
   ) {
     for (const dir of sessionDirs(ext)) {
       try {
@@ -107,7 +111,7 @@ export class BtwSessionWatcher implements vscode.Disposable {
     this.plan(Date.now() < this.fastUntil ? FAST_POLL_MS : SLOW_POLL_MS);
   }
 
-  /** Reads one session file and reports its new /btw requests. Exposed for tests. */
+  /** Reads one session file and reports its new /btw and /verify requests. Exposed for tests. */
   async scan(uri: vscode.Uri, mtime?: number, size?: number): Promise<void> {
     try {
       if (mtime === undefined || size === undefined) {
@@ -128,6 +132,10 @@ export class BtwSessionWatcher implements vscode.Disposable {
       for (const r of this.tracker.scan(uri.toString(), mtime, btwRequests(session), Date.now())) {
         this.log.info(`btw: detected /btw in session ${name}`);
         this.onQuestion(r.question, name);
+      }
+      for (const r of this.verifyTracker.scan(uri.toString(), mtime, verifyRequests(session), Date.now())) {
+        this.log.info(`btw: detected /verify in session ${name}`);
+        this.onVerify(r.question, name);
       }
     } catch {
       // unreadable or partially written: the next change or poll retries

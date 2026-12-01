@@ -50,6 +50,8 @@ export interface ParseOptions {
   skipPrefixes?: readonly string[];
   /** Skip /btw side questions (typed or as prompt-file reference). */
   skipBtw?: boolean;
+  /** Skip /verify requests (typed or as skill / prompt-file reference). */
+  skipVerify?: boolean;
 }
 
 const DEFAULTS = { maxTurns: 8, maxChars: 12000, maxCharsPerMessage: 4000 };
@@ -440,7 +442,7 @@ export function extractTurns(session: Obj, opts: ParseOptions = {}): ChatTurn[] 
     if (user && skipPrefixes.some((p) => user.toLowerCase().startsWith(p))) {
       continue;
     }
-    if (opts.skipBtw && isBtwRequest(r)) {
+    if ((opts.skipBtw && isBtwRequest(r)) || (opts.skipVerify && isVerifyRequest(r))) {
       continue;
     }
     const assistant = analyzeResponse(r.response).text.trim();
@@ -649,7 +651,7 @@ export function touchedFiles(session: Obj, opts: ParseOptions = {}): string[] {
   const out: string[] = [];
   for (let i = requests.length - 1; i >= 0; i--) {
     const r = requests[i];
-    if (!isObj(r) || skipPrefixes.some((p) => requestText(r).trim().toLowerCase().startsWith(p)) || (opts.skipBtw && isBtwRequest(r))) {
+    if (!isObj(r) || skipPrefixes.some((p) => requestText(r).trim().toLowerCase().startsWith(p)) || (opts.skipBtw && isBtwRequest(r)) || (opts.skipVerify && isVerifyRequest(r))) {
       continue;
     }
     const edited = analyzeResponse(r.response).edited;
@@ -870,15 +872,26 @@ export function pickWorkingSession<T extends SessionCandidate>(candidates: reado
   return [...candidates].sort((a, b) => b.mtime - a.mtime).find((c) => isWorkingSession(c.info));
 }
 
-// ------------------------------------------------------------------ /btw requests
+// ------------------------------------------------------------------ /btw and /verify requests
 
-/** "/btw …", "#prompt:btw.prompt.md …", "#prompt:btw …" at the start of the text. */
-const BTW_TEXT = /^\s*(?:\/btw(?:\.prompt\.md)?|#prompt:(?:\S*[\\/])?btw(?:\.prompt\.md)?)(?=\s|$)\s*/i;
-const BTW_REF = /(?:^|[\\/:])btw(?:\.prompt\.md)?$/i;
+/** "/name …", "#prompt:name.prompt.md …", "#prompt:name …" at the start of the text. */
+function commandText(name: string): RegExp {
+  return new RegExp(`^\\s*(?:\\/${name}(?:\\.prompt\\.md)?|#prompt:(?:\\S*[\\\\/])?${name}(?:\\.prompt\\.md)?)(?=\\s|$)\\s*`, 'i');
+}
+function commandRef(name: string): RegExp {
+  return new RegExp(`(?:^|[\\\\/:])${name}(?:\\.prompt\\.md)?$`, 'i');
+}
+const BTW_TEXT = commandText('btw');
+const VERIFY_TEXT = commandText('verify');
+const PATTERNS: Record<'btw' | 'verify', { text: RegExp; ref: RegExp }> = {
+  btw: { text: BTW_TEXT, ref: commandRef('btw') },
+  verify: { text: VERIFY_TEXT, ref: commandRef('verify') },
+};
 
-/** Variables / parts that reference the btw prompt file. */
-function btwReferences(r: Obj): Obj[] {
+/** Variables / parts that reference the btw (or verify) prompt file, skill or slash command. */
+function commandReferences(r: Obj, name: 'btw' | 'verify'): Obj[] {
   const out: Obj[] = [];
+  const ref = PATTERNS[name].ref;
   const consider = (v: unknown) => {
     if (!isObj(v)) {
       return;
@@ -888,7 +901,7 @@ function btwReferences(r: Obj): Obj[] {
       return;
     }
     const names = [str(v.name), str(v.id), str(v.command), str(v.text)?.replace(/^\//, ''), uriRef(v.value), uriRef(v.uri)];
-    if (names.some((n) => n !== undefined && (n.replace(/^#?prompt:/i, '').replace(/^\//, '').toLowerCase() === 'btw' || BTW_REF.test(n)))) {
+    if (names.some((n) => n !== undefined && (n.replace(/^#?prompt:/i, '').replace(/^\//, '').toLowerCase() === name || ref.test(n)))) {
       out.push(v);
     }
   };
@@ -901,23 +914,29 @@ function btwReferences(r: Obj): Obj[] {
 
 /** True if the request is a /btw side question (typed, slash command or prompt-file reference). */
 export function isBtwRequest(r: unknown): boolean {
-  return isObj(r) && (BTW_TEXT.test(requestText(r)) || btwReferences(r).length > 0);
+  return isObj(r) && (BTW_TEXT.test(requestText(r)) || commandReferences(r, 'btw').length > 0);
+}
+
+/** True if the request is a /verify request (typed, slash command, skill or prompt-file reference). */
+export function isVerifyRequest(r: unknown): boolean {
+  return isObj(r) && (VERIFY_TEXT.test(requestText(r)) || commandReferences(r, 'verify').length > 0);
 }
 
 /**
- * The side question of a /btw request (text after the command or prompt-file
- * reference), or undefined if the request is not a /btw request or has no question.
+ * The text after the command (or its reference), '' if there is none, or
+ * undefined if the request is not that command.
  */
-export function btwQuestionOf(r: unknown): string | undefined {
+function commandArgument(r: unknown, name: 'btw' | 'verify'): string | undefined {
   if (!isObj(r)) {
     return undefined;
   }
   const text = requestText(r);
-  let q: string | undefined;
-  if (BTW_TEXT.test(text)) {
-    q = text.replace(BTW_TEXT, '');
+  const re = PATTERNS[name].text;
+  let q: string;
+  if (re.test(text)) {
+    q = text.replace(re, '');
   } else {
-    const refs = btwReferences(r);
+    const refs = commandReferences(r, name);
     if (!refs.length) {
       return undefined;
     }
@@ -934,28 +953,50 @@ export function btwQuestionOf(r: unknown): string | undefined {
       q = q.replace(/^\s*[#/]\S+\s*/, '');
     }
   }
-  const out = q.replace(/\s+/g, ' ').trim();
-  return out || undefined;
+  return q.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The side question of a /btw request (text after the command or prompt-file
+ * reference), or undefined if the request is not a /btw request or has no question.
+ */
+export function btwQuestionOf(r: unknown): string | undefined {
+  return commandArgument(r, 'btw') || undefined;
+}
+
+/** The focus of a /verify request ('' if none), or undefined if it is not a /verify request. */
+export function verifyFocusOf(r: unknown): string | undefined {
+  return commandArgument(r, 'verify');
 }
 
 export interface BtwRequest {
   /** requestId if recorded, else the request's index. */
   key: string;
+  /** The side question (for /verify: the optional focus, may be ''). */
   question: string;
   /** Epoch ms, if recorded. */
   timestamp?: number;
 }
 
-/** All /btw requests of a session, oldest first. */
-export function btwRequests(session: Obj): BtwRequest[] {
+function commandRequests(session: Obj, arg: (r: unknown) => string | undefined): BtwRequest[] {
   const requests = Array.isArray(session.requests) ? session.requests : [];
   const out: BtwRequest[] = [];
   requests.forEach((r, i) => {
-    const question = btwQuestionOf(r);
-    if (question && isObj(r)) {
+    const question = arg(r);
+    if (question !== undefined && isObj(r)) {
       const ts = typeof r.timestamp === 'number' ? r.timestamp : undefined;
       out.push({ key: str(r.requestId) ?? `#${i}`, question, timestamp: ts });
     }
   });
   return out;
+}
+
+/** All /btw requests of a session, oldest first. */
+export function btwRequests(session: Obj): BtwRequest[] {
+  return commandRequests(session, btwQuestionOf);
+}
+
+/** All /verify requests of a session, oldest first (`question` is the focus, may be ''). */
+export function verifyRequests(session: Obj): BtwRequest[] {
+  return commandRequests(session, verifyFocusOf);
 }

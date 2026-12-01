@@ -30,6 +30,7 @@ const COMMANDS: Record<DashboardCommand, true> = {
   clearBillingToken: true,
   clearActivity: true,
   btw: true,
+  verify: true,
   snoozeCompletions: true,
 };
 
@@ -56,6 +57,7 @@ const SETTINGS: Record<DashboardSettingKey, true> = {
   btwCheapModels: true,
   btwOpenIn: true,
   btwIncludeChat: true,
+  verifyModels: true,
   refreshIntervalMinutes: true,
   alignment: true,
   apiUrl: true,
@@ -71,6 +73,10 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
   static readonly viewId = 'contingentWatcher.dashboard';
 
   private view?: vscode.WebviewView;
+  /** The webview's script is listening (it sent "ready"). */
+  private ready = false;
+  /** A tab/section to show once the webview is ready. */
+  private pendingShow?: Extract<ExtensionMessage, { type: 'show' }>;
   private readonly disposables: vscode.Disposable[] = [];
   /** media/ (dashboard assets and the status bar icon font). */
   private readonly mediaRoot: vscode.Uri;
@@ -89,6 +95,7 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    this.ready = false;
     view.webview.options = { enableScripts: true, localResourceRoots: [this.mediaRoot] };
     view.webview.html = this.html(view.webview);
 
@@ -112,6 +119,24 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
     );
   }
 
+  /** Reveals the dashboard on a tab, scrolled to a section (e.g. the verify model list). */
+  async show(tab: 'settings', section?: 'btw' | 'verify'): Promise<void> {
+    this.pendingShow = { type: 'show', tab, section };
+    try {
+      await vscode.commands.executeCommand(`${DashboardViewProvider.viewId}.focus`);
+    } catch {
+      // ignore: shown when the view is opened
+    }
+    this.flushShow();
+  }
+
+  private flushShow(): void {
+    if (this.view && this.ready && this.pendingShow) {
+      void this.view.webview.postMessage(this.pendingShow);
+      this.pendingShow = undefined;
+    }
+  }
+
   /** Pushes a new model to the webview (no-op while the view does not exist). */
   update(model: DashboardModel): void {
     if (this.view) {
@@ -124,7 +149,9 @@ export class DashboardViewProvider implements vscode.WebviewViewProvider, vscode
     try {
       switch (msg?.type) {
         case 'ready':
+          this.ready = true;
           this.update(this.handlers.getModel());
+          this.flushShow();
           return;
         case 'command':
           if (has(COMMANDS, msg.command)) {

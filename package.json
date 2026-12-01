@@ -2,7 +2,7 @@
   "name": "copilot-contingent-watcher",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "publisher": "m3-13",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -239,6 +239,11 @@
         "title": "%cmd.btwInlineClose%",
         "category": "Copilot Contingent",
         "icon": "$(close)"
+      },
+      {
+        "command": "contingentWatcher.verify",
+        "title": "%cmd.verify%",
+        "category": "Copilot Contingent"
       }
     ],
     "menus": {
@@ -270,6 +275,9 @@
     "chatSkills": [
       {
         "path": "./skills/btw/SKILL.md"
+      },
+      {
+        "path": "./skills/verify/SKILL.md"
       }
     ],
     "languageModelTools": [
@@ -297,6 +305,29 @@
           "required": [
             "question"
           ]
+        }
+      },
+      {
+        "name": "contingent_verify",
+        "toolReferenceName": "verify",
+        "displayName": "%tool.verify.displayName%",
+        "userDescription": "%tool.verify.userDescription%",
+        "modelDescription": "MUST be called whenever the user's message starts with /verify or asks to verify the last answer with a stronger model. It has the last answer of this chat session (including the changes made) checked by a stronger model and shows the result in the user's Copilot Contingent btw window (outside this chat). Pass the text after /verify (if any) verbatim as `focus`. Do NOT verify or repeat the answer yourself. After calling it, continue your previous task exactly where you left off.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(verified)",
+        "tags": [
+          "verify",
+          "review",
+          "copilot-contingent"
+        ],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "focus": {
+              "type": "string",
+              "description": "Optional: what the user especially wants checked (the text after /verify, verbatim)."
+            }
+          }
         }
       }
     ],
@@ -546,6 +577,19 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "%cfg.btwIncludeChat%"
+        },
+        "contingentWatcher.verify.models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "claude-opus",
+            "gpt-5",
+            "claude-sonnet",
+            "gemini-pro"
+          ],
+          "markdownDescription": "%cfg.verifyModels%"
         },
         "contingentWatcher.btw.model": {
           "type": "string",

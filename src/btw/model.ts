@@ -49,7 +49,7 @@ export function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function noModelsMessage(): string {
+export function noModelsMessage(): string {
   return vscode.l10n.t('No Copilot chat models are available. Check that GitHub Copilot Chat is installed and you are signed in.');
 }
 

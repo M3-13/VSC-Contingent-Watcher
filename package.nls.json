@@ -76,5 +76,9 @@
   "cfg.activityPaused": "Temporarily pause activity tracking (no time or usage is recorded while paused). Also available as **Pause/Resume Activity Tracking**.",
   "cfg.holidays": "Public holidays that count as days off: the allowance is not spread over them (daily budget, pace, forecast and streak). Computed for every year, no network access.",
   "cfg.holidays.none": "No public holidays",
-  "cfg.holidays.AT": "Austria (New Year's Day, Easter Monday, Ascension Day, … St. Stephen's Day)"
+  "cfg.holidays.AT": "Austria (New Year's Day, Easter Monday, Ascension Day, … St. Stephen's Day)",
+  "cmd.verify": "Verify Last Chat Answer with a Stronger Model",
+  "cfg.verifyModels": "Strong model families for **Verify** (`/verify` in the chat, the *Verify* button in the btw window), strongest first; the first available one checks the answer. Prefix match: `claude-opus` also matches `claude-opus-4.5`; smaller variants (mini, flash, haiku) never match unless named. If none is available, the chat's model checks it. Stronger models use more AI credits.",
+  "tool.verify.displayName": "Verify with a stronger model",
+  "tool.verify.userDescription": "Has the last answer of this chat checked by a stronger model, shown in the btw window"
 }

@@ -349,7 +349,7 @@ const DARK = `html{--vscode-font-family:Inter,system-ui,sans-serif;--vscode-font
 --vscode-toolbar-hoverBackground:#5a5d5e50}body{background:#181818}`;
 
 /** Regenerates media/dashboard/preview-*.png (run with QA_SCREENSHOTS=1; dark, 320 px, 2x). */
-test('webview: btw settings group: model mode, model checklist only in auto, open in (incl. inline), ask', { skip }, async (t) => {
+test('webview: btw settings group: model mode, model list only in auto, open in (incl. inline), ask', { skip }, async (t) => {
   const model = await makeModel(t, 'UTC', 'en', BODIES.requests(120));
   assert.equal(model.settings.btwModel, 'chat');
   assert.ok(Array.isArray(model.settings.availableModels));
@@ -357,7 +357,7 @@ test('webview: btw settings group: model mode, model checklist only in auto, ope
   t.after(() => v.close());
   await v.posted();
   await v.p.click('[data-k="tab-settings"]');
-  assert.equal(await v.p.$$eval('.mlist', (e: any[]) => e.length), 0, 'no model list in "same as chat"');
+  assert.equal(await v.p.$$eval('#grp-btw .mlist', (e: any[]) => e.length), 0, 'no model list in "same as chat"');
   await v.p.click('[data-k="seg-btwModel-auto"]');
   assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwModel', value: 'auto' }]);
   for (const where of ['window', 'inline']) {
@@ -366,57 +366,194 @@ test('webview: btw settings group: model mode, model checklist only in auto, ope
   }
   await v.p.click('[data-k="set-btw"]');
   assert.deepEqual(await v.posted(), [{ type: 'command', command: 'btw' }]);
+});
 
-  // Auto: a checklist of the AVAILABLE models (no free text); chosen ones first, in priority order.
-  const auto = {
-    ...model,
-    settings: {
-      ...model.settings,
-      btwModel: 'auto',
-      btwCheapModels: ['gpt-5-mini', 'claude-haiku', 'gemini-flash'],
-      availableModels: [
-        { family: 'claude-haiku-4.5', name: 'Claude Haiku 4.5', free: false },
-        { family: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', free: false },
-        { family: 'gpt-4.1', name: 'GPT-4.1', free: true },
-        { family: 'gpt-5-mini', name: 'GPT-5 mini', free: true },
-      ],
-    },
-  };
-  await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), auto);
-  await v.p.waitForTimeout(30);
-  assert.equal(await v.p.$$eval('#model-new, .tchip-text', (e: any[]) => e.length), 0, 'no text input');
-  const rows = await v.p.$$eval('.mrow', (els: any[]) =>
-    els.map((e) => [e.querySelector('.mname').textContent, e.querySelector('input').checked, !!e.querySelector('.badge'), e.classList.contains('missing')]),
+const AVAILABLE_MODELS = [
+  { family: 'claude-haiku-4.5', name: 'Claude Haiku 4.5', free: false },
+  { family: 'claude-opus-4.5', name: 'Claude Opus 4.5', free: false },
+  { family: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', free: false },
+  { family: 'gpt-4.1', name: 'GPT-4.1', free: true },
+  { family: 'gpt-5-mini', name: 'GPT-5 mini', free: true },
+  { family: 'gpt-5.1', name: 'GPT-5.1', free: false },
+];
+
+/** Rows of a model list: name, configured entry (if different), free badge, unavailable. */
+const listRows = (v: any, sel: string) =>
+  v.p.$$eval(`${sel} .mrow`, (els: any[]) =>
+    els.map((e) => [
+      e.querySelector('.mname').textContent,
+      e.classList.contains('missing'),
+      !!e.querySelector('.badge'),
+    ]),
   );
-  assert.deepEqual(rows, [
-    ['GPT-5 mini', true, true, false],
-    ['Claude Haiku 4.5', true, false, false],
-    ['gemini-flash', true, false, true],
-    ['Claude Sonnet 4.5', false, false, false],
-    ['GPT-4.1', false, true, false],
+const addOptions = (v: any, sel: string) => v.p.$$eval(`${sel} .mselect option`, (els: any[]) => els.slice(1).map((o) => o.value));
+
+test('webview: btw "Auto" list lists only the chosen models: add from available, remove, reorder (buttons + drag & drop)', { skip }, async (t) => {
+  const base = await makeModel(t, 'UTC', 'en', BODIES.requests(120));
+  const auto = {
+    ...base,
+    settings: { ...base.settings, btwModel: 'auto', btwCheapModels: ['gpt-5-mini', 'claude-haiku', 'gemini-flash'], availableModels: AVAILABLE_MODELS },
+  };
+  const v = await render(auto);
+  t.after(() => v.close());
+  await v.p.click('[data-k="tab-settings"]');
+  await v.posted();
+  // No checkboxes, no free text: only the chosen entries, in priority order; unavailable ones stay, marked.
+  assert.equal(await v.p.$$eval('#grp-btw input[type="checkbox"], #grp-btw input[type="text"]', (e: any[]) => e.length), 0);
+  assert.deepEqual(await listRows(v, '#grp-btw'), [
+    ['GPT-5 mini', false, true],
+    ['Claude Haiku 4.5', false, false],
+    ['gemini-flash', true, false],
   ]);
+  assert.match(await v.p.locator('#grp-btw .mrow').nth(2).innerText(), /not available/);
+  // The picker offers only available models that are not in the list yet.
+  assert.deepEqual(await addOptions(v, '#grp-btw'), ['claude-opus-4.5', 'claude-sonnet-4.5', 'gpt-4.1', 'gpt-5.1']);
   if (process.env.BTW_SHOT) {
     await v.p.addStyleTag({ content: DARK });
     await v.p.evaluate(() => (globalThis as any).document.body.classList.add('vscode-dark'));
-    await v.p.locator('.card.group', { hasText: 'Cheap models' }).screenshot({ path: process.env.BTW_SHOT });
+    await v.p.locator('#grp-btw').screenshot({ path: process.env.BTW_SHOT });
   }
-  // Check an available model → appended by family; uncheck an entry → removed.
-  await v.p.click('[data-k="pm-gpt-4.1"]');
+  // Add → appended by family; the picker keeps focus.
+  await v.p.selectOption('[data-k="pm-add"]', 'gpt-4.1');
   assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-5-mini', 'claude-haiku', 'gemini-flash', 'gpt-4.1'] }]);
-  await v.p.click('[data-k="pm-gemini-flash"]');
+  assert.equal(await v.p.evaluate(() => (globalThis as any).document.activeElement.getAttribute('data-k')), 'pm-add');
+  assert.ok(!(await addOptions(v, '#grp-btw')).includes('gpt-4.1'));
+  // Remove the unavailable entry with ×.
+  await v.p.click('[data-k="pm-rm-gemini-flash"]');
   assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-5-mini', 'claude-haiku', 'gpt-4.1'] }]);
-  // Reorder with the arrows; the first row can't move up.
+  // Reorder with the arrows (keyboard): the first row can't move up, the last can't move down.
   assert.equal(await v.p.$eval('[data-k="pm-up-gpt-5-mini"]', (e: any) => e.disabled), true);
-  await v.p.click('[data-k="pm-up-claude-haiku"]');
+  assert.equal(await v.p.$eval('[data-k="pm-down-gpt-4.1"]', (e: any) => e.disabled), true);
+  await v.p.focus('[data-k="pm-up-claude-haiku"]');
+  await v.p.keyboard.press('Enter');
   assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['claude-haiku', 'gpt-5-mini', 'gpt-4.1'] }]);
-  // No models known: a hint.
+  // Drag & drop: the last row onto the top half of the first row.
+  await v.p.locator('#grp-btw .mrow').nth(2).dragTo(v.p.locator('#grp-btw .mrow').nth(0), { targetPosition: { x: 40, y: 3 } });
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'btwCheapModels', value: ['gpt-4.1', 'claude-haiku', 'gpt-5-mini'] }]);
+  assert.deepEqual(
+    (await listRows(v, '#grp-btw')).map((r: any[]) => r[0]),
+    ['GPT-4.1', 'Claude Haiku 4.5', 'GPT-5 mini'],
+  );
+  // The last entry can't be removed (an empty list would mean the defaults).
+  await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), {
+    ...auto,
+    settings: { ...auto.settings, btwCheapModels: ['gpt-5-mini'] },
+  });
+  await v.p.waitForTimeout(30);
+  assert.equal(await v.p.$eval('[data-k="pm-rm-gpt-5-mini"]', (e: any) => e.disabled), true);
+  // No models known: a hint instead of the picker.
   await v.p.evaluate((m: any) => (globalThis as any).postMessage({ type: 'model', model: m }, '*'), {
     ...auto,
     settings: { ...auto.settings, availableModels: [] },
   });
   await v.p.waitForTimeout(30);
-  assert.match(await v.p.locator('.card.group', { hasText: 'Cheap models' }).innerText(), /No Copilot models are available/);
+  assert.match(await v.p.locator('#grp-btw').innerText(), /No Copilot models are available/);
+  assert.equal(await v.p.$$eval('#grp-btw .mselect', (e: any[]) => e.length), 0);
   assert.deepEqual(v.errors, []);
+});
+
+test('webview: Verify group: strong model list (no mini/flash/haiku), add/remove, "Verify last chat answer", show section', { skip }, async (t) => {
+  const base = await makeModel(t, 'UTC', 'en', BODIES.requests(120));
+  assert.deepEqual(base.settings.verifyModels, ['claude-opus', 'gpt-5', 'claude-sonnet', 'gemini-pro']);
+  const m = { ...base, settings: { ...base.settings, availableModels: AVAILABLE_MODELS } };
+  const v = await render(m);
+  t.after(() => v.close());
+  await v.posted();
+  // The extension asks to show the verify list (from the btw window): settings tab, scrolled there.
+  await v.p.evaluate(() => (globalThis as any).postMessage({ type: 'show', tab: 'settings', section: 'verify' }, '*'));
+  await v.p.waitForTimeout(30);
+  assert.equal(await v.p.$eval('[data-k="tab-settings"]', (e: any) => e.getAttribute('aria-selected')), 'true');
+  assert.equal(await v.p.evaluate(() => (globalThis as any).document.activeElement.id), 'grp-verify');
+  const text = await v.p.locator('#grp-verify').innerText();
+  assert.match(text, /Verify/);
+  assert.match(text, /AI credits/);
+  assert.doesNotMatch(text, /premium|request/i);
+  // gpt-5 resolves to the newest GPT-5 (5.1), never to gpt-5-mini; gemini-pro is not available.
+  assert.deepEqual(await listRows(v, '#grp-verify'), [
+    ['Claude Opus 4.5', false, false],
+    ['GPT-5.1', false, false],
+    ['Claude Sonnet 4.5', false, false],
+    ['gemini-pro', true, false],
+  ]);
+  assert.deepEqual(await addOptions(v, '#grp-verify'), ['claude-haiku-4.5', 'gpt-4.1', 'gpt-5-mini']);
+  if (process.env.BTW_SHOT) {
+    await v.p.addStyleTag({ content: DARK });
+    await v.p.evaluate(() => (globalThis as any).document.body.classList.add('vscode-dark'));
+    await v.p.locator('#grp-verify').screenshot({ path: process.env.BTW_SHOT.replace(/\.png$/, '-verify-group.png') });
+  }
+  await v.p.selectOption('[data-k="vm-add"]', 'gpt-4.1');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'verifyModels', value: ['claude-opus', 'gpt-5', 'claude-sonnet', 'gemini-pro', 'gpt-4.1'] }]);
+  await v.p.click('[data-k="vm-rm-gemini-pro"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'verifyModels', value: ['claude-opus', 'gpt-5', 'claude-sonnet', 'gpt-4.1'] }]);
+  await v.p.click('[data-k="vm-down-claude-opus"]');
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'verifyModels', value: ['gpt-5', 'claude-opus', 'claude-sonnet', 'gpt-4.1'] }]);
+  // Dragging within one list never touches the other list.
+  await v.p.locator('#grp-verify .mrow').nth(3).dragTo(v.p.locator('#grp-verify .mrow').nth(1), { targetPosition: { x: 40, y: 3 } });
+  assert.deepEqual(await v.posted(), [{ type: 'setSetting', key: 'verifyModels', value: ['gpt-5', 'gpt-4.1', 'claude-opus', 'claude-sonnet'] }]);
+  await v.p.click('[data-k="set-verify"]');
+  assert.deepEqual(await v.posted(), [{ type: 'command', command: 'verify' }]);
+  assert.deepEqual(v.errors, []);
+});
+
+test('btw window: answer card has "Verify"; a verification card is marked, names the model, shows the checked answer and the verdict', { skip }, async (t) => {
+  const b = await getBrowser();
+  const ctx = await b.newContext({ viewport: { width: 380, height: 700 } });
+  t.after(() => ctx.close());
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(5000);
+  const errors: string[] = [];
+  p.on('pageerror', (e: Error) => errors.push(String(e)));
+  const css = fs.readFileSync(path.join(ROOT, 'media/btw/btw.css'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'media/btw/btw.js'), 'utf8');
+  await p.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}${process.env.BTW_SHOT ? DARK : ''}</style></head><body class="vscode-dark">
+    <div id="app"></div><script>window.__posted=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>window.__posted.push(m),getState:()=>undefined,setState:()=>undefined});</script>
+    <script>${js}</script></body></html>`);
+  const strings = {
+    verify: 'Verify',
+    verifyHint: 'Check this answer with a stronger model (uses more AI credits)',
+    verification: 'Verification',
+    checkedAnswer: 'Checked answer',
+    verifying: 'Checking with a stronger model…',
+    focus: 'Focus: {0}',
+    copy: 'Copy',
+    context: 'Context: {0}',
+  };
+  const send = (msg: any) => p.evaluate((m: any) => (globalThis as any).postMessage(m, '*'), msg);
+  const posted = () => p.evaluate(() => (globalThis as any).__posted.splice(0));
+  const answer = { id: 'a1', question: 'what does parse() return?', answer: 'A **Token[]**.', status: 'done', model: 'GPT-5 mini', context: 'editor' };
+  await send({ type: 'init', strings, header: {}, card: answer });
+  await p.waitForTimeout(50);
+  await posted();
+  assert.equal(await p.locator('[data-act="verify"]').count(), 1);
+  assert.equal(await p.getAttribute('[data-act="verify"]', 'title'), strings.verifyHint);
+  await p.click('[data-act="verify"]');
+  assert.deepEqual(await posted(), [{ type: 'verify' }]);
+  // Streaming verification: tag + model in the head, the checked answer collapsed.
+  const v = { id: 'v1', kind: 'verify', question: answer.question, checked: answer.answer, focus: 'edge cases', answer: '', status: 'thinking' };
+  await send({ type: 'card', card: v });
+  await p.waitForTimeout(50);
+  assert.match(await p.locator('.thinking').innerText(), /Checking with a stronger model/);
+  assert.equal(await p.locator('.card.verify').count(), 1);
+  assert.equal(await p.locator('.vmodel').count(), 0, 'model not known yet');
+  await send({ type: 'card', card: { ...v, status: 'streaming', model: 'Claude Opus 4.5', note: "No model from your verify list is available, so the chat's model checked this answer." } });
+  await send({ type: 'delta', id: 'v1', text: '⚠️ Issues found\n\n- `parse()` returns `undefined` for empty input.', at: 0 });
+  await p.waitForTimeout(80);
+  assert.equal(await p.locator('.vtag').innerText(), 'VERIFICATION');
+  assert.equal(await p.locator('.vmodel').innerText(), 'Claude Opus 4.5');
+  assert.equal(await p.locator('.vfocus').innerText(), 'Focus: edge cases');
+  assert.match(await p.locator('.note.hint').innerText(), /chat's model checked/);
+  assert.equal(await p.locator('details.checked').getAttribute('open'), null, 'collapsed');
+  await p.click('details.checked summary');
+  await send({ type: 'card', card: { ...v, status: 'done', model: 'Claude Opus 4.5', answer: '⚠️ Issues found\n\n- `parse()` returns `undefined` for empty input.' } });
+  await p.waitForTimeout(80);
+  assert.notEqual(await p.locator('details.checked').getAttribute('open'), null, 'stays open across updates');
+  assert.match(await p.locator('details.checked .md').innerText(), /Token\[\]/);
+  assert.equal(await p.locator('.card.verify.v-issues').count(), 1, 'verdict from the first line');
+  assert.equal(await p.locator('[data-act="verify"]').count(), 0, 'a verification is not verified again');
+  if (process.env.BTW_SHOT) {
+    await p.locator('.card').screenshot({ path: process.env.BTW_SHOT.replace(/\.png$/, '-verify.png') });
+  }
+  assert.deepEqual(errors, []);
 });
 
 test('preview screenshots', { skip: pw && process.env.QA_SCREENSHOTS ? false : 'set QA_SCREENSHOTS=1' }, async (t) => {

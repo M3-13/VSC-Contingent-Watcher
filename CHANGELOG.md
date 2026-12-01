@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+**Prüfen mit einem stärkeren Modell**
+- `/verify` im Chat lässt die letzte Antwort des Agents (inklusive Aktionen, bearbeiteter Dateien und Git-Diff) von einem stärkeren Modell kritisch prüfen: Urteil zuerst (✅/⚠️/❌), dann kurze Befunde, in deiner Sprache, rein lesend
+- Auch als Befehl, als Schaltfläche im Dashboard und als **Prüfen** bei jeder fertigen btw-Antwort
+- Ergebnis als markierte Prüfkarte im btw-Fenster, mit dem verwendeten Modell im Kopf; das Modell steht schon in der Bestätigung (stärkere Modelle verbrauchen mehr AI-Credits)
+- Neue Einstellung `contingentWatcher.verify.models` (Standard: Claude Opus, GPT-5, Claude Sonnet, Gemini Pro); ohne verfügbares Modell prüft das Chat-Modell und die Karte sagt das
+
+**Modell-Listen**
+- Statt Checkliste aller Modelle: nur die gewählten Modelle, hinzufügen aus den verfügbaren Copilot-Modellen, entfernen mit ×, sortieren per Drag & Drop oder mit den Pfeil-Schaltflächen (auch per Tastatur)
+- Nicht verfügbare Einträge bleiben sichtbar markiert und lassen sich entfernen
+- Im btw-Fenster führt „Modelle für Auto…“ direkt zur Liste im Dashboard (und schaltet btw dafür auf Auto)
+
 ## 0.4.1
 
 **btw**

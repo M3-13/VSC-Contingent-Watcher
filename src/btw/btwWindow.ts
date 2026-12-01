@@ -8,9 +8,10 @@
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { readSessionHeader } from './context';
-import { BtwModelSource, btwMode, cheapModels, chooseBtwModel, copilotModels, findBtwModel, setBtwMode } from './model';
-import { runBtwQuestion } from './run';
-import { isIncludedModel, matchesCheap, openInOf } from './settings';
+import { BtwModelSource, btwMode, chooseBtwModel, findBtwModel, setBtwMode } from './model';
+import { BtwOutcome, runBtwQuestion } from './run';
+import { openInOf } from './settings';
+import { runVerify, VerifyRequest } from './verifyRun';
 
 type CardStatus = 'thinking' | 'streaming' | 'done' | 'cancelled' | 'error';
 
@@ -27,8 +28,16 @@ export interface BtwCard {
   /** The model is an included (0x) model: doesn't use the allowance. */
   free?: boolean;
   error?: string;
-  /** How to fix a problem shown in the card. */
-  fix?: 'openSettings';
+  /** How to fix a problem shown in the card: btw settings or the verify model list. */
+  fix?: 'openSettings' | 'verifyModels';
+  /** "verify": a verification of an answer by a stronger model. */
+  kind?: 'answer' | 'verify';
+  /** verify: the answer that is checked (Markdown). */
+  checked?: string;
+  /** verify: what the user especially wants checked. */
+  focus?: string;
+  /** A hint above the answer, e.g. that the chat's model was used instead of a stronger one. */
+  note?: string;
 }
 
 interface Header {
@@ -54,10 +63,21 @@ type FromWebview =
   | { type: 'copy'; text: string }
   | { type: 'close' }
   | { type: 'chooseModel' }
-  | { type: 'openSettings' };
+  | { type: 'openSettings' }
+  | { type: 'verify' };
 
 const MAX_QUESTION = 4000;
 const DELTA_FLUSH_MS = 40;
+/** The verified chat request is shown shortened as the card's heading. */
+const MAX_HEADING = 300;
+
+/** Opens the dashboard's settings at the btw or the verify model list. */
+export type ShowModelSettings = (section: 'btw' | 'verify') => void | Promise<unknown>;
+
+interface StreamHandle {
+  onText(fragment: string): void;
+  publish(): void;
+}
 
 export class BtwWindow implements vscode.Disposable {
   static readonly viewType = 'contingentWatcher.btw';
@@ -79,6 +99,7 @@ export class BtwWindow implements vscode.Disposable {
   constructor(
     private readonly ext: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
+    private readonly showModelSettings: ShowModelSettings = () => undefined,
   ) {
     this.mediaRoot = vscode.Uri.joinPath(ext.extensionUri, 'media');
     this.disposables.push(
@@ -165,6 +186,16 @@ export class BtwWindow implements vscode.Disposable {
     void this.ask(question.trim().slice(0, MAX_QUESTION));
   }
 
+  /**
+   * /verify from the chat (tool, session watcher or command): verifies the last
+   * answer of the working chat session with a stronger model. Shows the window
+   * without taking focus; returns once the verification has started.
+   */
+  async verifyFromChat(focus = ''): Promise<void> {
+    await this.open(undefined, true);
+    void this.verify({ focus: focus.trim() || undefined });
+  }
+
   /** Closes the window and returns focus to the chat input. */
   async close(): Promise<void> {
     this.running?.cancel();
@@ -226,7 +257,14 @@ export class BtwWindow implements vscode.Disposable {
           await this.chooseModel();
           return;
         case 'openSettings':
-          await vscode.commands.executeCommand('workbench.action.openSettings', 'contingentWatcher.btw');
+          if (this.card?.fix === 'verifyModels') {
+            await this.showModelSettings('verify');
+          } else {
+            await vscode.commands.executeCommand('workbench.action.openSettings', 'contingentWatcher.btw');
+          }
+          return;
+        case 'verify':
+          await this.verifyCard();
           return;
       }
     } catch (err) {
@@ -253,7 +291,10 @@ export class BtwWindow implements vscode.Disposable {
       },
       {
         label: vscode.l10n.t('Models for Auto…'),
-        detail: vscode.l10n.t('Choose from the available Copilot models'),
+        detail:
+          mode === 'auto'
+            ? vscode.l10n.t('Add, remove and order them in the dashboard')
+            : vscode.l10n.t('Switches btw to Auto and opens the list in the dashboard'),
         action: 'cheap',
       },
     ];
@@ -269,7 +310,12 @@ export class BtwWindow implements vscode.Disposable {
       return;
     }
     if (pick.action === 'cheap') {
-      await chooseCheapModels();
+      // The list is only used (and shown in the dashboard) in Auto mode.
+      if (mode !== 'auto') {
+        this.overrideModelId = undefined;
+        await setBtwMode('auto');
+      }
+      await this.showModelSettings('btw');
       return;
     }
     if (pick.action === 'pick') {
@@ -287,10 +333,96 @@ export class BtwWindow implements vscode.Disposable {
 
   /** Answers one question; replaces the previous card. */
   private async ask(question: string): Promise<void> {
+    const card = this.newCard({ question });
+    await this.stream(card, async (h, token) => {
+      const res = await runBtwQuestion(
+        this.ext,
+        this.log,
+        question,
+        {
+          onStart: (st) => {
+            card.context = st.context;
+            card.model = st.model.name;
+            card.free = st.free;
+            card.status = 'streaming';
+            this.header = {
+              ...this.header,
+              title: st.sessionTitle ?? this.header.title,
+              model: chipLabel(st.source, st.model.name),
+              modelNote: sourceLabel(st.source),
+            };
+            this.post({ type: 'header', header: this.header });
+            h.publish();
+          },
+          onText: h.onText,
+        },
+        token,
+        { overrideModelId: this.overrideModelId, sessionModelId: this.sessionModelId },
+      );
+      this.sessionModelId = res.sessionModelId ?? this.sessionModelId;
+      return res;
+    });
+  }
+
+  /** "Verify" on a finished answer: checks that question and answer with a stronger model. */
+  private async verifyCard(): Promise<void> {
+    const c = this.card;
+    if (!c || c.kind === 'verify' || c.status !== 'done' || !c.answer.trim()) {
+      return;
+    }
+    await this.verify({ subject: { question: c.question, answer: c.answer } });
+  }
+
+  /** Verifies an answer (or the last chat answer) with a stronger model; replaces the previous card. */
+  private async verify(req: VerifyRequest): Promise<void> {
+    const card = this.newCard({
+      kind: 'verify',
+      question: req.subject ? req.subject.question : vscode.l10n.t('Last chat answer'),
+      checked: req.subject?.answer,
+      focus: req.focus,
+    });
+    await this.stream(card, async (h, token) => {
+      const res = await runVerify(
+        this.ext,
+        this.log,
+        { ...req, sessionModelId: this.sessionModelId },
+        {
+          onSubject: (subject) => {
+            card.question = heading(subject.question) || card.question;
+            card.checked = subject.answer;
+            h.publish();
+          },
+          onStart: (st) => {
+            card.context = st.context;
+            card.model = st.model.name;
+            card.free = st.free;
+            card.note = st.fallback ? vscode.l10n.t("No model from your verify list is available, so the chat's model checked this answer.") : undefined;
+            card.status = 'streaming';
+            h.publish();
+          },
+          onText: h.onText,
+        },
+        token,
+      );
+      return res;
+    });
+  }
+
+  private newCard(init: Partial<BtwCard> & { question: string }): BtwCard {
+    return { id: `${Date.now().toString(36)}-${++this.seq}`, answer: '', status: 'thinking', ...init };
+  }
+
+  /**
+   * Shows `card` (replacing the previous one), runs `run` with a cancellation
+   * token and streams its text into the card. The card never stays "thinking".
+   */
+  private async stream(
+    card: BtwCard,
+    run: (h: StreamHandle, token: vscode.CancellationToken) => Promise<BtwOutcome>,
+  ): Promise<void> {
     this.running?.cancel();
     const cts = new vscode.CancellationTokenSource();
     this.running = cts;
-    const card: BtwCard = { id: `${Date.now().toString(36)}-${++this.seq}`, question, answer: '', status: 'thinking' };
     this.card = card;
     const publish = () => {
       if (this.card === card) {
@@ -313,25 +445,9 @@ export class BtwWindow implements vscode.Disposable {
     };
 
     try {
-      const res = await runBtwQuestion(
-        this.ext,
-        this.log,
-        question,
+      const res = await run(
         {
-          onStart: (st) => {
-            card.context = st.context;
-            card.model = st.model.name;
-            card.free = st.free;
-            card.status = 'streaming';
-            this.header = {
-              ...this.header,
-              title: st.sessionTitle ?? this.header.title,
-              model: chipLabel(st.source, st.model.name),
-              modelNote: sourceLabel(st.source),
-            };
-            this.post({ type: 'header', header: this.header });
-            publish();
-          },
+          publish,
           onText: (fragment) => {
             card.answer += fragment;
             pending += fragment;
@@ -339,9 +455,7 @@ export class BtwWindow implements vscode.Disposable {
           },
         },
         cts.token,
-        { overrideModelId: this.overrideModelId, sessionModelId: this.sessionModelId },
       );
-      this.sessionModelId = res.sessionModelId ?? this.sessionModelId;
       flush();
       if (res.kind === 'error') {
         card.status = 'error';
@@ -350,6 +464,9 @@ export class BtwWindow implements vscode.Disposable {
       } else {
         card.status = res.kind === 'cancelled' ? 'cancelled' : 'done';
       }
+    } catch (err) {
+      card.status = 'error';
+      card.error = err instanceof Error ? err.message : String(err);
     } finally {
       flush();
       cts.dispose();
@@ -395,41 +512,6 @@ export class BtwWindow implements vscode.Disposable {
   }
 }
 
-/** Multi-select of the available models for the "Auto" list (stored as families, order kept). */
-async function chooseCheapModels(): Promise<void> {
-  let models: vscode.LanguageModelChat[];
-  try {
-    models = await copilotModels();
-  } catch (err) {
-    void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
-    return;
-  }
-  const families = [...new Map(models.map((m) => [m.family, m])).values()].sort((a, b) => a.name.localeCompare(b.name));
-  if (!families.length) {
-    void vscode.window.showWarningMessage(vscode.l10n.t('No Copilot models are available right now. Sign in to GitHub Copilot Chat to choose them.'));
-    return;
-  }
-  const list = cheapModels();
-  const inList = (f: string) => list.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e));
-  const picked = await vscode.window.showQuickPick(
-    families.map((m) => ({
-      label: m.name,
-      description: m.family + (isIncludedModel(m) ? ` · ${vscode.l10n.t('free')}` : ''),
-      picked: inList(m.family),
-      family: m.family,
-    })),
-    { canPickMany: true, title: vscode.l10n.t('Models for Auto'), placeHolder: vscode.l10n.t('Cheapest first; the first available one answers') },
-  );
-  if (!picked) {
-    return;
-  }
-  const chosen = new Set(picked.map((p) => p.family));
-  // Keep existing entries (and their order) that are still chosen, then add new ones.
-  const kept = list.filter((e) => families.some((m) => chosen.has(m.family) && (m.family.toLowerCase() === e.toLowerCase() || matchesCheap(m.family, e))));
-  const added = [...chosen].filter((f) => !kept.some((e) => e.toLowerCase() === f.toLowerCase() || matchesCheap(f, e)));
-  await vscode.workspace.getConfiguration('contingentWatcher').update('btw.cheapModels', [...kept, ...added], vscode.ConfigurationTarget.Global);
-}
-
 /** Focus back to the chat input (best effort). */
 async function focusChat(): Promise<void> {
   try {
@@ -452,6 +534,12 @@ function sourceLabel(source: BtwModelSource): string {
     default:
       return vscode.l10n.t('Chosen by you');
   }
+}
+
+/** A chat request as the heading of a verification card: one line, shortened. */
+function heading(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length <= MAX_HEADING ? t : `${t.slice(0, MAX_HEADING - 1)}…`;
 }
 
 /** Model chip text, e.g. "Same as chat · Claude Sonnet 4.5" or "Auto · GPT-5 mini". */
@@ -484,6 +572,13 @@ function webviewStrings(): Record<string, string> {
     answerReady: vscode.l10n.t('Answer ready'),
     free: vscode.l10n.t("doesn't use your allowance"),
     openSettings: vscode.l10n.t('Open settings'),
+    verify: vscode.l10n.t('Verify'),
+    verifyHint: vscode.l10n.t('Check this answer with a stronger model (uses more AI credits)'),
+    verification: vscode.l10n.t('Verification'),
+    checkedAnswer: vscode.l10n.t('Checked answer'),
+    verifying: vscode.l10n.t('Checking with a stronger model…'),
+    focus: vscode.l10n.t('Focus: {0}'),
+    verifyReady: vscode.l10n.t('Verification ready'),
     emptyTitle: vscode.l10n.t('Ask anything about the current session.'),
     emptyBody: vscode.l10n.t(
       "Answered right away from the chat, the agent's changes and your editor. The agent keeps working, and nothing is added to the chat.",
