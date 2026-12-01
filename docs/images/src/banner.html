@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- README banner, 1280×320 (rendered at 2x by screens.js). Rounded card with
+     transparent corners so it sits well on GitHub light and dark. -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: transparent; }
+  .banner {
+    position: relative;
+    width: 1280px;
+    height: 320px;
+    border-radius: 28px;
+    overflow: hidden;
+    background:
+      radial-gradient(60% 120% at 12% 60%, rgb(139 123 255 / 0.28), transparent 60%),
+      radial-gradient(50% 90% at 92% 10%, rgb(47 240 194 / 0.14), transparent 60%),
+      linear-gradient(135deg, #2f3170 0%, #1b1c45 55%, #151633 100%);
+    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    color: #fff;
+  }
+  .banner::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 28px;
+    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.12);
+  }
+  .icon { position: absolute; left: 64px; top: 56px; width: 208px; height: 208px; filter: drop-shadow(0 18px 40px rgb(0 0 0 / 0.35)); }
+  .icon svg { width: 100%; height: 100%; }
+  .text { position: absolute; left: 318px; top: 0; bottom: 0; right: 300px; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+  h1 { margin: 0; font-size: 54px; line-height: 1.05; font-weight: 750; letter-spacing: -0.02em; }
+  h1 .grad { background: linear-gradient(90deg, #2ff0c2, #38b8ff 45%, #b38cff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { margin: 0; font-size: 23px; line-height: 1.4; color: rgb(230 232 255 / 0.86); max-width: 640px; }
+  .chips { display: flex; gap: 10px; margin-top: 6px; }
+  .chip { padding: 6px 14px; border-radius: 999px; font-size: 15px; font-weight: 600; color: #e9eaff; background: rgb(255 255 255 / 0.08); border: 1px solid rgb(255 255 255 / 0.14); }
+  /* Decorative gauge on the right */
+  .deco { position: absolute; right: -40px; top: 40px; width: 360px; height: 360px; opacity: 0.9; }
+</style>
+</head>
+<body>
+<div class="banner">
+  <div class="icon">{{icon}}</div>
+  <div class="text">
+    <h1>Copilot <span class="grad">Contingent</span> Watcher</h1>
+    <p>Behalte dein Copilot-Kontingent im Blick – und komm damit bis zum Monatsende aus.</p>
+    <div class="chips"><span class="chip">Tagesbudget</span><span class="chip">Prognose</span><span class="chip">Streak</span><span class="chip">btw</span></div>
+  </div>
+  <svg class="deco" viewBox="0 0 220 220" aria-hidden="true">
+    <defs>
+      <linearGradient id="d" x1="22" y1="0" x2="198" y2="0" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#2ff0c2"/><stop offset=".45" stop-color="#38b8ff"/><stop offset="1" stop-color="#b38cff"/>
+      </linearGradient>
+    </defs>
+    <g fill="none" stroke-width="18">
+      <path d="M23.64 103.41A88 88 0 0 1 47.12 46.81" stroke="url(#d)" opacity=".55"/>
+      <path d="M51.81 42.12A88 88 0 0 1 106.81 22.06" stroke="url(#d)" opacity=".55"/>
+      <path d="M113.19 22.06A88 88 0 0 1 168.19 42.12" stroke="url(#d)" opacity=".55"/>
+      <path d="M172.88 46.81A88 88 0 0 1 196.36 103.41" stroke="#ffffff" opacity=".08"/>
+    </g>
+    <path d="M110 74Q112.6 93.4 128 96Q112.6 98.6 110 118Q107.4 98.6 92 96Q107.4 93.4 110 74Z" fill="#ffd66b" opacity=".75"/>
+  </svg>
+</div>
+</body>
+</html>

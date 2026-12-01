@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- The four widget styles side by side (screens.js fills {{s0}}…{{s3}}). -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: transparent; }
+  .row { display: flex; gap: 16px; padding: 0; width: 1200px; font-family: Inter, "Segoe UI", system-ui, sans-serif; }
+  figure { margin: 0; width: 288px; padding: 10px 0 0; border-radius: 14px; overflow: hidden; background: #181818; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
+  img { display: block; width: 268px; }
+  figcaption { padding: 8px 0 12px; text-align: center; color: #cccccc; font-size: 15px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="row">
+  <figure><img src="{{s0}}" alt=""><figcaption>Tachometer</figcaption></figure>
+  <figure><img src="{{s1}}" alt=""><figcaption>Batterie</figcaption></figure>
+  <figure><img src="{{s2}}" alt=""><figcaption>Ring</figcaption></figure>
+  <figure><img src="{{s3}}" alt=""><figcaption>Balken</figcaption></figure>
+</div>
+</body>
+</html>
